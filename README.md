@@ -110,6 +110,21 @@ for `/api/health`. The first boot of the VM happens before any image exists, so 
 workflow once (Actions → Deploy to OCI → Run workflow) after setting the secrets.
 For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a certificate automatically).
 
+### Alternative: create the VM in the OCI console (no Terraform, no registry)
+
+1. Create a deploy key on your PC: `ssh-keygen -t ed25519 -f $HOME\.ssh\aiops_oci -N '""'`.
+2. In https://cloud.oracle.com/compute/instances, click **Create instance**: image **Canonical Ubuntu 24.04**,
+   shape **VM.Standard.A1.Flex** (2 OCPU / 12 GB), a public subnet with **Assign a public IPv4 address**, paste the
+   contents of `aiops_oci.pub` as the SSH key, and under *Advanced options → Management* paste
+   [`deploy/cloud-init-console.yaml`](deploy/cloud-init-console.yaml) as the cloud-init script.
+3. In the VCN's default security list add ingress rules for TCP **80** and **443** from `0.0.0.0/0`.
+4. Wait about 10 minutes (the VM builds the images), then open `http://<public-ip>`.
+   Admin token: `ssh -i $HOME\.ssh\aiops_oci ubuntu@<public-ip> "sudo grep ADMIN_TOKEN /opt/aiops/.env"`.
+   Progress: `sudo tail -f /var/log/aiops-bootstrap.log`.
+5. Optional CrewAI + Claude: add `ANTHROPIC_API_KEY=` in `/opt/aiops/.env` (with `sudo`), then `sudo /opt/aiops/deploy.sh`.
+6. Continuous deployment: add secrets `OCI_VM_HOST` and `OCI_VM_SSH_KEY` and variables `OCI_DEPLOY_ENABLED=true`,
+   `OCI_DEPLOY_MODE=build`. Each push to `main` then checks out that commit on the VM, rebuilds and restarts.
+
 ## Run without Docker (Windows / PowerShell)
 
 ```powershell

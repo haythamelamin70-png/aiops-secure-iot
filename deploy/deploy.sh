@@ -1,36 +1,53 @@
 #!/usr/bin/env bash
-# Pull the requested image tag from OCIR and (re)start the stack on the OCI instance.
-# Usage (on the VM):  sudo /opt/aiops/deploy.sh <image-tag>
-# Called by the GitHub Actions deploy job over SSH, and by cloud-init on first boot.
+# (Re)deploy the stack on the OCI VM.   Usage: sudo /opt/aiops/deploy.sh [git-sha-or-image-tag]
+#
+# DEPLOY_MODE (in /opt/aiops/.env):
+#   registry (default) - pull <IMAGE_REGISTRY>/aiops-*:<tag> from OCIR (Terraform + GitHub Actions path)
+#   build              - check out <sha> of the GitHub repo in /opt/aiops/app and build the images
+#                        on the VM (OCI console path, no registry needed)
 set -euo pipefail
 cd /opt/aiops
 
-TAG="${1:-latest}"
-if grep -q '^IMAGE_TAG=' .env; then
-  sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=${TAG}/" .env
-else
-  echo "IMAGE_TAG=${TAG}" >> .env
-fi
+set_env() {  # set_env KEY VALUE  (update or append in .env)
+  if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi
+}
 
 # shellcheck disable=SC1091
 set -a; source .env; set +a
+MODE="${DEPLOY_MODE:-registry}"
+REF="${1:-}"
 
-if [[ -n "${OCIR_USERNAME:-}" && -n "${OCIR_TOKEN:-}" ]]; then
-  echo "${OCIR_TOKEN}" | docker login "${IMAGE_REGISTRY%%/*}" -u "${OCIR_USERNAME}" --password-stdin
+if [[ "$MODE" == "build" ]]; then
+  APP=/opt/aiops/app
+  git -C "$APP" fetch --quiet origin
+  if [[ -n "$REF" ]]; then git -C "$APP" checkout --quiet --detach "$REF"; else git -C "$APP" checkout --quiet --detach origin/main; fi
+  TAG="$(git -C "$APP" rev-parse --short HEAD)"
+  set_env IMAGE_TAG "$TAG"
+  install -m 755 "$APP/deploy/deploy.sh" /opt/aiops/deploy.sh   # keep this script current
+  COMPOSE=(docker compose --env-file /opt/aiops/.env -f "$APP/deploy/docker-compose.prod.yml"
+           -f "$APP/deploy/docker-compose.build.yml")
+  IMAGE_TAG="$TAG" "${COMPOSE[@]}" build
+  IMAGE_TAG="$TAG" "${COMPOSE[@]}" up -d --remove-orphans
+else
+  TAG="${REF:-latest}"
+  set_env IMAGE_TAG "$TAG"
+  if [[ -n "${OCIR_USERNAME:-}" && -n "${OCIR_TOKEN:-}" ]]; then
+    echo "${OCIR_TOKEN}" | docker login "${IMAGE_REGISTRY%%/*}" -u "${OCIR_USERNAME}" --password-stdin
+  fi
+  COMPOSE=(docker compose --env-file /opt/aiops/.env -f /opt/aiops/docker-compose.prod.yml)
+  IMAGE_TAG="$TAG" "${COMPOSE[@]}" pull
+  IMAGE_TAG="$TAG" "${COMPOSE[@]}" up -d --remove-orphans
 fi
-
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d --remove-orphans
 docker image prune -f >/dev/null
 
-for i in $(seq 1 40); do
+for _ in $(seq 1 60); do
   if curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
-    echo "Deployed ${TAG}: healthy."
+    echo "Deployed ${TAG} (${MODE} mode): healthy."
     exit 0
   fi
   sleep 3
 done
 echo "Deployment of ${TAG} did not become healthy" >&2
-docker compose -f docker-compose.prod.yml ps
-docker compose -f docker-compose.prod.yml logs --tail=80 backend
+"${COMPOSE[@]}" ps
+"${COMPOSE[@]}" logs --tail=80 backend
 exit 1

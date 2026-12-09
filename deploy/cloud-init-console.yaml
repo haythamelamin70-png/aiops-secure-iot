@@ -1,0 +1,27 @@
+#cloud-config
+# Paste into OCI Console -> Create compute instance -> Advanced options -> Management ->
+# "Paste cloud-init script". Works on Canonical Ubuntu 24.04 (Arm A1 or x86).
+#
+# The VM clones the public GitHub repo, generates its own secrets (/opt/aiops/.env, root-only),
+# builds the images locally and starts PostgreSQL + backend + Caddy + demo simulator.
+# No registry and no secrets need to be entered in the console.
+# Progress: sudo tail -f /var/log/aiops-bootstrap.log
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - git
+  - curl
+  - openssl
+  - iptables-persistent
+  - netfilter-persistent
+
+runcmd:
+  # OCI Ubuntu images only allow SSH in the host firewall: open HTTP/HTTPS.
+  - iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+  - iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+  - netfilter-persistent save
+  - systemctl enable --now docker
+  - usermod -aG docker ubuntu
+  - git clone https://github.com/haythamelamin70-png/aiops-secure-iot.git /opt/aiops/app
+  - bash /opt/aiops/app/deploy/bootstrap-vm.sh > /var/log/aiops-bootstrap.log 2>&1

@@ -11,6 +11,10 @@ name: Deploy to OCI
 #   OCI_VM_SSH_KEY  private key matching terraform's ssh_public_key
 # Required repository variable:
 #   OCI_DEPLOY_ENABLED = true   (keeps this workflow skipped until OCI is set up)
+# Optional repository variable:
+#   OCI_DEPLOY_MODE = build     VM created in the OCI console with deploy/cloud-init-console.yaml:
+#                               the VM checks out the commit and builds the images itself, so only
+#                               OCI_VM_HOST and OCI_VM_SSH_KEY are needed (no OCIR secrets).
 
 on:
   push:
@@ -30,7 +34,7 @@ concurrency:
 
 jobs:
   build-push:
-    if: vars.OCI_DEPLOY_ENABLED == 'true'
+    if: vars.OCI_DEPLOY_ENABLED == 'true' && vars.OCI_DEPLOY_MODE != 'build'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -92,6 +96,29 @@ jobs:
           scp -i ~/.ssh/id_deploy deploy/docker-compose.prod.yml deploy/Caddyfile deploy/deploy.sh ubuntu@$HOST:/tmp/
           $SSH "sudo install -m 644 /tmp/docker-compose.prod.yml /tmp/Caddyfile /opt/aiops/ && sudo install -m 755 /tmp/deploy.sh /opt/aiops/"
           $SSH "sudo /opt/aiops/deploy.sh '$TAG'"
+      - name: Verify public endpoint
+        env:
+          HOST: ${{ secrets.OCI_VM_HOST }}
+        run: curl -fsS --retry 10 --retry-delay 5 --retry-all-errors "http://$HOST/api/health"
+
+  deploy-build-on-vm:
+    if: vars.OCI_DEPLOY_ENABLED == 'true' && vars.OCI_DEPLOY_MODE == 'build'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.OCI_VM_SSH_KEY }}
+          HOST: ${{ secrets.OCI_VM_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -T 15 "$HOST" >> ~/.ssh/known_hosts
+      - name: Check out this commit on the VM, build and roll out
+        env:
+          HOST: ${{ secrets.OCI_VM_HOST }}
+          SHA: ${{ inputs.tag || github.sha }}
+        run: ssh -i ~/.ssh/id_deploy -o BatchMode=yes "ubuntu@$HOST" "sudo /opt/aiops/deploy.sh '$SHA'"
       - name: Verify public endpoint
         env:
           HOST: ${{ secrets.OCI_VM_HOST }}

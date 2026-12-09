@@ -1,0 +1,15 @@
+# Override for DEPLOY_MODE=build: build the images on the VM from the checked-out repo
+# instead of pulling them from OCIR. Used together with docker-compose.prod.yml.
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: local/aiops-backend:${IMAGE_TAG:-latest}
+    pull_policy: build
+
+  simulator:
+    build:
+      context: ../simulator
+    image: local/aiops-simulator:${IMAGE_TAG:-latest}
+    pull_policy: build
