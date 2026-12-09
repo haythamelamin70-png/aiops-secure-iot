@@ -35,7 +35,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: tag
         run: echo "tag=${{ inputs.tag || github.sha }}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Configure SSH
         env:
           SSH_KEY: ${{ secrets.OCI_VM_SSH_KEY }}
