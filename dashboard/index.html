@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIOps Secure IoT Monitoring</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+  --good-text: #006c10; --accent: #257de0; --hover: rgba(37,125,224,0.07);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --good-text: #53c556; --accent: #338ced; --hover: rgba(51,140,237,0.12);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; background: var(--surface-1);
+  border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+header .sub { color: var(--text-secondary); font-size: 12.5px; }
+header .spacer { flex: 1; }
+main { padding: 20px 24px 40px; max-width: 1500px; margin: 0 auto; display: grid; gap: 16px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0 0 2px; font-weight: 650; }
+.card .hint { color: var(--text-secondary); font-size: 12px; margin: 0 0 12px; }
+.row { display: grid; gap: 16px; }
+.r-kpi { grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
+.r-2 { grid-template-columns: 2fr 1fr; }
+.r-2e { grid-template-columns: 1fr 1fr; }
+@media (max-width: 1000px) { .r-2, .r-2e { grid-template-columns: 1fr; } }
+.kpi .label { color: var(--text-secondary); font-size: 12.5px; }
+.kpi .value { font-size: 30px; font-weight: 650; margin-top: 2px; }
+.kpi .foot { color: var(--text-secondary); font-size: 12px; margin-top: 2px; }
+button, select, input { font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 7px; padding: 5px 10px; }
+button { cursor: pointer; }
+button:hover { background: var(--hover); }
+button.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+button.primary:disabled { opacity: .55; cursor: progress; }
+button.small { padding: 2px 8px; font-size: 12px; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; color: var(--text-secondary); font-weight: 600; font-size: 12px;
+  border-bottom: 1px solid var(--axis); padding: 6px 8px; white-space: nowrap; }
+td { border-bottom: 1px solid var(--grid); padding: 6px 8px; vertical-align: top; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.scroll { max-height: 380px; overflow: auto; }
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.sev-critical .dot { background: var(--critical); } .sev-warning .dot { background: var(--warning); }
+.sev-info .dot { background: var(--series-1); } .st-good .dot { background: var(--good); }
+.st-serious .dot { background: var(--serious); } .st-muted .dot { background: var(--axis); }
+.muted { color: var(--text-secondary); }
+.chart-wrap { position: relative; }
+.tooltip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0,0,0,.12); border-radius: 8px; padding: 8px 10px; font-size: 12px; display: none;
+  z-index: 3; min-width: 150px; }
+.tooltip .tt-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+.tooltip .tt-row span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.health-row { display: grid; grid-template-columns: 78px 1fr 92px; gap: 8px; align-items: center; padding: 3px 0; font-size: 12.5px; }
+.health-track { height: 10px; background: var(--grid); border-radius: 5px; overflow: hidden; }
+.health-fill { height: 100%; border-radius: 0 4px 4px 0; }
+.report h3 { font-size: 13px; margin: 12px 0 4px; }
+.report ul { margin: 0; padding-left: 18px; }
+.report li { margin: 2px 0; }
+.risk { font-size: 13px; font-weight: 700; text-transform: uppercase; }
+details summary { cursor: pointer; color: var(--text-secondary); font-size: 12.5px; margin-top: 10px; }
+pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 10px; border-radius: 6px; max-height: 300px; overflow: auto; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tabs button.active { background: var(--hover); border-color: var(--accent); font-weight: 600; }
+.err { color: var(--critical); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>AIOps Secure IoT &amp; Electronics Monitoring</h1>
+    <div class="sub">Warehouse sensor fleet · CrewAI agents · live from <span id="api-base"></span></div>
+  </div>
+  <div class="spacer"></div>
+  <span class="sub" id="updated">connecting…</span>
+  <input id="admin-token" type="password" placeholder="Admin token" style="width:170px" title="Needed to run agents and acknowledge alerts">
+  <button class="primary" id="run-agents">Run AI agents</button>
+</header>
+
+<main>
+  <div class="row r-kpi" id="kpis"></div>
+
+  <div class="row r-2">
+    <section class="card">
+      <h2>Live telemetry</h2>
+      <p class="hint">Per zone (≤4 devices per chart). Hollow red rings mark readings the AIOps engine flagged as anomalous.</p>
+      <div class="controls">
+        <select id="zone-sel"></select>
+        <select id="metric-sel">
+          <option value="temperature_c">Temperature (°C)</option>
+          <option value="humidity_pct">Humidity (%RH)</option>
+          <option value="battery_pct">Battery (%)</option>
+          <option value="vibration_mm_s">Vibration (mm/s RMS)</option>
+          <option value="supply_voltage_v">Supply voltage (V)</option>
+          <option value="current_a">Current (A)</option>
+          <option value="internal_temp_c">Board temperature (°C)</option>
+          <option value="rssi_dbm">Signal RSSI (dBm)</option>
+        </select>
+        <select id="window-sel">
+          <option value="15">Last 15 min</option><option value="30" selected>Last 30 min</option>
+          <option value="60">Last 60 min</option><option value="240">Last 4 h</option>
+        </select>
+      </div>
+      <div class="chart-wrap" id="line-wrap"><svg id="line-chart" width="100%" height="300"></svg><div class="tooltip" id="line-tt"></div></div>
+      <div class="legend" id="line-legend"></div>
+    </section>
+    <section class="card">
+      <h2>Device health score</h2>
+      <p class="hint">0–100, from battery, anomaly rate, open alerts, auth failures and connectivity.</p>
+      <div id="health-list"></div>
+    </section>
+  </div>
+
+  <div class="row r-2e">
+    <section class="card">
+      <h2>AI agent incident report</h2>
+      <p class="hint" id="agent-mode"></p>
+      <div id="agent-report" class="report"><span class="muted">No agent run yet.</span></div>
+    </section>
+    <section class="card">
+      <h2>Open alerts by category</h2>
+      <p class="hint">Count of open alerts (all severities).</p>
+      <div class="chart-wrap" id="cat-wrap"><svg id="cat-chart" width="100%" height="230"></svg><div class="tooltip" id="cat-tt"></div></div>
+    </section>
+  </div>
+
+  <section class="card" id="security-card">
+    <h2>Security alerts</h2>
+    <p class="hint">Open cybersecurity and firmware alerts: rogue devices, credential attacks, replay / tampered payloads, physical tamper, quarantines, unapproved firmware.</p>
+    <div class="row r-kpi" id="sec-kpis" style="margin-bottom:10px"></div>
+    <div class="scroll"><table id="security-table"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>All alerts</h2>
+    <div class="controls">
+      <div class="tabs" id="alert-tabs">
+        <button data-s="open" class="active">Open</button><button data-s="acknowledged">Acknowledged</button>
+        <button data-s="resolved">Resolved</button><button data-s="">All</button>
+      </div>
+      <span class="err" id="alert-err"></span>
+    </div>
+    <div class="scroll"><table id="alerts-table"></table></div>
+  </section>
+
+  <div class="row r-2e">
+    <section class="card">
+      <h2>Devices</h2>
+      <div class="scroll"><table id="devices-table"></table></div>
+    </section>
+    <section class="card">
+      <h2>Authentication status</h2>
+      <p class="hint">API key + HMAC-SHA256 signed requests, nonce replay protection, lockout after repeated failures.</p>
+      <div class="scroll"><table id="auth-table"></table></div>
+      <details><summary>Recent failed attempts</summary><div class="scroll"><table id="auth-fail-table"></table></div></details>
+    </section>
+  </div>
+
+  <div class="row r-2e">
+    <section class="card">
+      <h2>Firmware compliance</h2>
+      <div class="scroll"><table id="fw-table"></table></div>
+    </section>
+    <section class="card">
+      <h2>Maintenance recommendations</h2>
+      <div class="scroll"><table id="rec-table"></table></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const API = location.origin.startsWith("http") ? location.origin : "http://localhost:8000";
+document.getElementById("api-base").textContent = API;
+const tokenInput = document.getElementById("admin-token");
+tokenInput.value = localStorage.getItem("aiops-admin-token") || "";
+tokenInput.addEventListener("change", () => localStorage.setItem("aiops-admin-token", tokenInput.value));
+
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtTime = iso => iso ? new Date(iso).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"}) : "—";
+const ago = iso => { if (!iso) return "never"; const s = (Date.now() - new Date(iso)) / 1000;
+  return s < 60 ? `${s|0}s ago` : s < 3600 ? `${(s/60)|0}m ago` : `${(s/3600)|0}h ago`; };
+async function get(path) { const r = await fetch(API + path); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); }
+async function post(path) {
+  const r = await fetch(API + path, {method: "POST", headers: {"X-Admin-Token": tokenInput.value}});
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+  return body;
+}
+const SEV = {critical: "Critical", warning: "Warning", info: "Info"};
+const sevBadge = s => `<span class="badge sev-${s}"><span class="dot"></span>${SEV[s] || s}</span>`;
+function statusBadge(s) {
+  const cls = {online: "st-good", authenticated: "st-good", compliant: "st-good", degraded: "sev-warning",
+    outdated: "sev-warning", failed: "sev-warning", pending: "st-muted", provisioned: "st-muted",
+    offline: "st-serious", expired: "st-serious", vulnerable: "st-serious", quarantined: "sev-critical",
+    locked: "sev-critical", revoked: "sev-critical", unapproved: "sev-critical"}[s] || "st-muted";
+  return `<span class="badge ${cls}"><span class="dot"></span>${esc(s)}</span>`;
+}
+const healthColor = h => h >= 80 ? css("--good") : h >= 50 ? css("--warning") : css("--critical");
+const healthWord = h => h >= 80 ? "good" : h >= 50 ? "fair" : "poor";
+
+let devices = [];
+let alertStatus = "open";
+
+// ---------------------------------------------------------------- KPIs
+function renderKpis(s) {
+  const crit = s.open_alerts.critical || 0, warn = s.open_alerts.warning || 0;
+  const online = (s.status.online || 0) + (s.status.degraded || 0);
+  const tiles = [
+    ["Fleet health", `${s.avg_health}`, `average score / 100 · ${healthWord(s.avg_health)}`],
+    ["Devices reporting", `${online}/${s.devices}`, `${s.status.offline || 0} offline · ${s.status.quarantined || 0} quarantined`],
+    ["Critical alerts", crit, `${warn} warnings open`],
+    ["Anomaly rate (15 min)", `${(s.anomaly_rate_15m * 100).toFixed(1)}%`, `${s.anomalies_15m} of ${s.readings_15m} readings`],
+    ["Failed auth (1 h)", s.failed_auth_1h, "rejected device requests"],
+    ["Last agent run", s.last_agent_run ? (s.last_agent_run.risk_level || s.last_agent_run.status).toUpperCase() : "—",
+      s.last_agent_run ? `${ago(s.last_agent_run.finished_at || s.last_agent_run.started_at)} · ${s.last_agent_run.mode}` : "not run yet"],
+  ];
+  document.getElementById("kpis").innerHTML = tiles.map(([l, v, f]) =>
+    `<div class="card kpi"><div class="label">${l}</div><div class="value">${esc(v)}</div><div class="foot">${esc(f)}</div></div>`).join("");
+  document.getElementById("agent-mode").textContent = `Mode: ${s.agent_mode} — ${s.agent_mode_reason}`;
+}
+
+// ---------------------------------------------------------------- line chart
+const SERIES = ["--series-1", "--series-2", "--series-3", "--series-4"];
+function zoneDevices(zone) { return devices.filter(d => d.zone === zone).map(d => d.device_id).sort(); }
+
+async function renderLine() {
+  const zone = document.getElementById("zone-sel").value, metric = document.getElementById("metric-sel").value;
+  const minutes = document.getElementById("window-sel").value;
+  const data = await get(`/api/timeseries?metric=${metric}&minutes=${minutes}`);
+  const ids = zoneDevices(zone).slice(0, 4);
+  const series = ids.map((id, i) => ({id, color: css(SERIES[i]),
+    pts: (data[id] || []).map(([t, v, a]) => ({t: new Date(t).getTime(), v, a}))})).filter(s => s.pts.length);
+  const svg = document.getElementById("line-chart"), W = svg.clientWidth || 700, H = 300;
+  const m = {l: 48, r: 16, t: 10, b: 28};
+  const legend = document.getElementById("line-legend");
+  if (!series.length) {
+    svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="${css("--text-secondary")}">No ${metric} data for this zone yet</text>`;
+    legend.innerHTML = ""; return;
+  }
+  const all = series.flatMap(s => s.pts);
+  const t1 = Date.now(), t0 = Math.max(t1 - minutes * 60000, Math.min(...all.map(p => p.t)) - 5000);
+  let vmin = Math.min(...all.map(p => p.v)), vmax = Math.max(...all.map(p => p.v));
+  const pad = (vmax - vmin) * 0.1 || 1; vmin -= pad; vmax += pad;
+  const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r);
+  const y = v => H - m.b - (v - vmin) / (vmax - vmin) * (H - m.t - m.b);
+  const ticks = 5, grid = [], g = css("--grid"), ts = css("--text-secondary");
+  for (let i = 0; i <= ticks; i++) {
+    const v = vmin + (vmax - vmin) * i / ticks;
+    grid.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="${g}" stroke-width="1"/>`,
+      `<text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="${ts}" style="font-variant-numeric:tabular-nums">${v.toFixed(Math.abs(vmax) > 100 ? 0 : 1)}</text>`);
+  }
+  for (let i = 0; i <= 4; i++) {
+    const t = t0 + (t1 - t0) * i / 4;
+    grid.push(`<text x="${x(t)}" y="${H - 8}" text-anchor="${i === 0 ? "start" : i === 4 ? "end" : "middle"}" font-size="11" fill="${ts}">${fmtTime(new Date(t).toISOString())}</text>`);
+  }
+  const lines = series.map(s => `<path d="${s.pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("")}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+  const surf = css("--surface-1"), crit = css("--critical");
+  const anomalies = series.flatMap(s => s.pts.filter(p => p.a).map(p =>
+    `<circle cx="${x(p.t)}" cy="${y(p.v)}" r="5" fill="${surf}" stroke="${crit}" stroke-width="2"/>`));
+  svg.innerHTML = grid.join("") + `<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="${css("--axis")}"/>`
+    + lines.join("") + anomalies.join("") + `<line id="xhair" y1="${m.t}" y2="${H - m.b}" stroke="${css("--axis")}" stroke-dasharray="3 3" visibility="hidden"/>`
+    + `<g id="hover-dots"></g><rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent" id="hit"/>`;
+  legend.innerHTML = series.map(s => `<span><i style="background:${s.color}"></i>${s.id}</span>`).join("")
+    + `<span><svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="none" stroke="${crit}" stroke-width="2"/></svg>anomaly flagged</span>`;
+
+  const tt = document.getElementById("line-tt"), hit = svg.querySelector("#hit"), xh = svg.querySelector("#xhair"), hd = svg.querySelector("#hover-dots");
+  hit.onmousemove = ev => {
+    const rect = svg.getBoundingClientRect(), mx = ev.clientX - rect.left;
+    const t = t0 + (mx - m.l) / (W - m.l - m.r) * (t1 - t0);
+    const near = series.map(s => { let best = s.pts[0]; for (const p of s.pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p; return {s, p: best}; });
+    xh.setAttribute("x1", mx); xh.setAttribute("x2", mx); xh.setAttribute("visibility", "visible");
+    hd.innerHTML = near.map(n => `<circle cx="${x(n.p.t)}" cy="${y(n.p.v)}" r="4.5" fill="${n.s.color}" stroke="${surf}" stroke-width="2"/>`).join("");
+    tt.innerHTML = `<div class="muted" style="margin-bottom:4px">${fmtTime(new Date(near[0].p.t).toISOString())}</div>` +
+      near.map(n => `<div class="tt-row"><span class="badge"><span class="dot" style="background:${n.s.color}"></span>${n.s.id}${n.p.a ? " ⚠" : ""}</span><span>${n.p.v}</span></div>`).join("");
+    tt.style.display = "block";
+    tt.style.left = Math.min(mx + 14, W - 180) + "px"; tt.style.top = "12px";
+  };
+  hit.onmouseleave = () => { tt.style.display = "none"; xh.setAttribute("visibility", "hidden"); hd.innerHTML = ""; };
+}
+
+// ---------------------------------------------------------------- health list
+function renderHealth() {
+  const rows = [...devices].sort((a, b) => a.health - b.health);
+  document.getElementById("health-list").innerHTML = rows.map(d => `
+    <div class="health-row" title="${esc(d.name)} · ${esc(d.zone)}">
+      <span>${esc(d.device_id)}</span>
+      <div class="health-track"><div class="health-fill" style="width:${Math.max(d.health, 1)}%;background:${healthColor(d.health)}"></div></div>
+      <span style="font-variant-numeric:tabular-nums"><b>${d.health.toFixed(0)}</b> <span class="muted">${healthWord(d.health)}</span></span>
+    </div>`).join("");
+}
+
+// ---------------------------------------------------------------- category bars
+function renderCategories(cat) {
+  const entries = Object.entries(cat).sort((a, b) => b[1] - a[1]);
+  const svg = document.getElementById("cat-chart"), W = svg.clientWidth || 400;
+  const rowH = 30, H = Math.max(entries.length * rowH + 10, 60); svg.setAttribute("height", H);
+  if (!entries.length) { svg.innerHTML = `<text x="${W/2}" y="30" text-anchor="middle" fill="${css("--text-secondary")}">No open alerts</text>`; return; }
+  const max = Math.max(...entries.map(e => e[1])), lw = 100, rw = 40;
+  const tp = css("--text-primary"), ts = css("--text-secondary"), c = css("--series-1");
+  svg.innerHTML = entries.map(([k, v], i) => {
+    const w = Math.max((v / max) * (W - lw - rw), 3), yy = i * rowH + 6;
+    return `<g class="bar" data-k="${k}" data-v="${v}"><rect x="0" y="${yy - 3}" width="${W}" height="${rowH}" fill="transparent"/>
+      <text x="${lw - 8}" y="${yy + 14}" text-anchor="end" font-size="12" fill="${ts}">${k}</text>
+      <path d="M${lw},${yy + 4} h${w - 4} a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h${-(w - 4)} z" fill="${c}"/>
+      <text x="${lw + w + 6}" y="${yy + 15}" font-size="12" fill="${tp}" style="font-variant-numeric:tabular-nums">${v}</text></g>`;
+  }).join("");
+  const tt = document.getElementById("cat-tt");
+  svg.querySelectorAll(".bar").forEach(b => {
+    b.onmousemove = ev => { const r = svg.getBoundingClientRect();
+      tt.innerHTML = `<b>${b.dataset.k}</b><div class="tt-row"><span>Open alerts</span><span>${b.dataset.v}</span></div>`;
+      tt.style.display = "block"; tt.style.left = (ev.clientX - r.left + 12) + "px"; tt.style.top = (ev.clientY - r.top + 8) + "px"; };
+    b.onmouseleave = () => tt.style.display = "none";
+  });
+}
+
+// ---------------------------------------------------------------- tables
+async function renderAlerts() {
+  const rows = await get(`/api/alerts?limit=200${alertStatus ? "&status=" + alertStatus : ""}`);
+  const t = document.getElementById("alerts-table");
+  if (!rows.length) { t.innerHTML = `<tr><td class="muted">No ${alertStatus || ""} alerts.</td></tr>`; return; }
+  t.innerHTML = `<tr><th>Severity</th><th>Device</th><th>Category</th><th>Alert</th><th class="num">×</th><th>Source</th><th>Updated</th><th></th></tr>` +
+    rows.map(a => `<tr><td>${sevBadge(a.severity)}</td><td>${esc(a.device_id || "fleet")}</td><td>${esc(a.category)}</td>
+      <td><b>${esc(a.title)}</b><div class="muted">${esc(a.message)}</div>${a.recommended_action ? `<div>→ ${esc(a.recommended_action)}</div>` : ""}</td>
+      <td class="num">${a.occurrences}</td><td class="muted">${esc(a.source)}</td><td class="muted" style="white-space:nowrap">${ago(a.updated_at)}</td>
+      <td style="white-space:nowrap">${a.status === "open" ? `<button class="small" data-a="ack" data-id="${a.id}">Ack</button> ` : ""}
+        ${a.status !== "resolved" ? `<button class="small" data-a="resolve" data-id="${a.id}">Resolve</button>` : `<button class="small" data-a="reopen" data-id="${a.id}">Reopen</button>`}</td></tr>`).join("");
+  t.querySelectorAll("button[data-a]").forEach(b => b.onclick = async () => {
+    try { await post(`/api/alerts/${b.dataset.id}/${b.dataset.a}`); document.getElementById("alert-err").textContent = ""; refresh(); }
+    catch (e) { document.getElementById("alert-err").textContent = e.message; }
+  });
+}
+
+async function renderSecurity() {
+  const rows = await get("/api/alerts?status=open&category=security,firmware&limit=200");
+  const crit = rows.filter(a => a.severity === "critical").length;
+  const devs = new Set(rows.map(a => a.device_id || "fleet")).size;
+  const quarantined = devices.filter(d => d.status === "quarantined").length;
+  document.getElementById("sec-kpis").innerHTML = [["Open security alerts", rows.length], ["Critical", crit],
+    ["Devices affected", devs], ["Quarantined", quarantined]]
+    .map(([k, v]) => `<div class="card kpi"><div class="label">${k}</div><div class="value">${v}</div></div>`).join("");
+  const t = document.getElementById("security-table");
+  if (!rows.length) { t.innerHTML = `<tr><td class="muted">No open security alerts.</td></tr>`; return; }
+  t.innerHTML = `<tr><th>Severity</th><th>Device</th><th>Threat</th><th class="num">×</th><th>Source</th><th>Updated</th></tr>` +
+    rows.map(a => `<tr><td>${sevBadge(a.severity)}</td><td>${esc(a.device_id || "fleet")}</td>
+      <td><b>${esc(a.title)}</b><div class="muted">${esc(a.message)}</div>${a.recommended_action ? `<div>→ ${esc(a.recommended_action)}</div>` : ""}</td>
+      <td class="num">${a.occurrences}</td><td class="muted">${esc(a.source)}</td><td class="muted" style="white-space:nowrap">${ago(a.updated_at)}</td></tr>`).join("");
+}
+
+function renderDevices() {
+  document.getElementById("devices-table").innerHTML = `<tr><th>Device</th><th>Zone</th><th>Status</th><th class="num">Temp</th><th class="num">RH</th><th class="num">Battery</th><th>Last seen</th></tr>` +
+    devices.map(d => { const l = d.latest || {};
+      return `<tr><td><b>${esc(d.device_id)}</b><div class="muted">${esc(d.name)}</div></td><td>${esc(d.zone)}</td><td>${statusBadge(d.status)}</td>
+        <td class="num">${l.temperature_c ?? "—"}</td><td class="num">${l.humidity_pct ?? "—"}</td>
+        <td class="num">${l.battery_pct != null ? l.battery_pct.toFixed(0) + "%" : "mains"}</td><td class="muted">${ago(d.last_seen)}</td></tr>`; }).join("");
+}
+
+async function renderAuth() {
+  const a = await get("/api/auth");
+  document.getElementById("auth-table").innerHTML = `<tr><th>Device</th><th>State</th><th>Last result</th><th class="num">Failures</th><th>Last auth</th><th>Key expires</th></tr>` +
+    a.status.map(s => `<tr><td>${esc(s.device_id)}</td><td>${statusBadge(s.auth_state)}</td><td class="muted">${esc(s.last_result)}</td>
+      <td class="num">${s.total_failures}</td><td class="muted">${ago(s.last_auth_at)}</td><td class="muted">${s.key_expires_at ? new Date(s.key_expires_at).toLocaleDateString() : "—"}</td></tr>`).join("");
+  document.getElementById("auth-fail-table").innerHTML = a.recent_failures.length
+    ? `<tr><th>Time</th><th>Device id</th><th>Reason</th><th>Source IP</th></tr>` + a.recent_failures.map(f =>
+      `<tr><td class="muted">${fmtTime(f.t)}</td><td>${esc(f.device_id)}</td><td>${esc(f.reason)}</td><td class="muted">${esc(f.ip)}</td></tr>`).join("")
+    : `<tr><td class="muted">No failed attempts.</td></tr>`;
+}
+
+async function renderFirmware() {
+  const f = await get("/api/firmware");
+  document.getElementById("fw-table").innerHTML = `<tr><th>Device</th><th>Version</th><th>Latest</th><th>State</th><th>CVEs</th></tr>` +
+    f.compliance.devices.map(d => `<tr><td>${esc(d.device_id)}</td><td>${esc(d.version)}</td><td class="muted">${esc(d.latest)}</td>
+      <td>${statusBadge(d.state)}</td><td class="muted">${esc(d.cves)}</td></tr>`).join("");
+}
+
+async function renderRecs() {
+  const r = await get("/api/recommendations");
+  const order = {urgent: 0, high: 1, medium: 2, low: 3};
+  r.sort((a, b) => order[a.priority] - order[b.priority]);
+  const pri = p => `<span class="badge ${{urgent: "sev-critical", high: "st-serious", medium: "sev-warning", low: "st-muted"}[p]}"><span class="dot"></span>${p}</span>`;
+  document.getElementById("rec-table").innerHTML = r.length
+    ? `<tr><th>Priority</th><th>Device</th><th>Action</th><th>Source</th></tr>` + r.map(x =>
+      `<tr><td>${pri(x.priority)}</td><td>${esc(x.device_id)}</td><td><b>${esc(x.action)}</b><div class="muted">${esc(x.reason)}</div></td><td class="muted">${esc(x.source)}</td></tr>`).join("")
+    : `<tr><td class="muted">No pending recommendations.</td></tr>`;
+}
+
+async function renderAgentReport() {
+  const runs = await get("/api/agents/runs?limit=1");
+  const el = document.getElementById("agent-report");
+  if (!runs.length) return;
+  const run = runs[0], r = run.report || {};
+  const riskCls = {critical: "sev-critical", high: "st-serious", medium: "sev-warning", low: "st-good"}[r.risk_level] || "st-muted";
+  const list = (title, items) => items && items.length ? `<h3>${title}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
+  const actions = (r.actions || []).length ? `<h3>Prioritised actions</h3><table><tr><th>Priority</th><th>Device</th><th>Action</th><th>Owner</th></tr>${
+    r.actions.map(a => `<tr><td>${esc(a.priority)}</td><td>${esc(a.device_id)}</td><td>${esc(a.action)}</td><td class="muted">${esc(a.owner)}</td></tr>`).join("")}</table>` : "";
+  el.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span class="badge ${riskCls} risk"><span class="dot"></span>Risk: ${esc(r.risk_level || run.status)}</span>
+      <span class="muted">Run #${run.id} · ${run.mode} · ${run.trigger} · ${ago(run.finished_at || run.started_at)}</span></div>
+    <p>${esc(r.summary || run.summary)}</p>${r.note ? `<p class="muted">${esc(r.note)}</p>` : ""}
+    ${list("Device health", r.health_findings)}${list("Anomalies", r.anomaly_findings)}${list("Cybersecurity", r.security_findings)}${list("Maintenance", r.maintenance_findings)}${actions}
+    ${run.error ? `<details><summary>Error details</summary><pre>${esc(run.error)}</pre></details>` : ""}
+    ${r.specialist_outputs ? `<details><summary>Specialist agent outputs</summary><pre>${esc(r.specialist_outputs.join("\n\n---\n\n"))}</pre></details>` : ""}`;
+}
+
+// ---------------------------------------------------------------- wiring
+document.getElementById("run-agents").onclick = async ev => {
+  const b = ev.target; b.disabled = true; b.textContent = "Agents working…";
+  try { await post("/api/agents/run"); } catch (e) { alert("Agent run failed: " + e.message); }
+  b.disabled = false; b.textContent = "Run AI agents"; refresh();
+};
+document.querySelectorAll("#alert-tabs button").forEach(b => b.onclick = () => {
+  alertStatus = b.dataset.s; document.querySelectorAll("#alert-tabs button").forEach(x => x.classList.toggle("active", x === b)); renderAlerts();
+});
+["zone-sel", "metric-sel", "window-sel"].forEach(id => document.getElementById(id).onchange = renderLine);
+window.addEventListener("resize", () => renderLine());
+
+async function refresh() {
+  try {
+    const [s, devs] = await Promise.all([get("/api/summary"), get("/api/devices")]);
+    devices = devs;
+    const zs = document.getElementById("zone-sel"), zones = [...new Set(devs.map(d => d.zone))].sort();
+    if (zs.options.length !== zones.length) {
+      const cur = zs.value; zs.innerHTML = zones.map(z => `<option>${esc(z)}</option>`).join("");
+      zs.value = zones.includes(cur) ? cur : zones.find(z => z.includes("Cold")) || zones[0];
+    }
+    renderKpis(s); renderHealth(); renderDevices(); renderCategories(s.open_alerts_by_category);
+    await Promise.all([renderLine(), renderAlerts(), renderSecurity(), renderAuth(), renderFirmware(), renderRecs(), renderAgentReport()]);
+    document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById("updated").textContent = "Backend unreachable: " + e.message;
+  }
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

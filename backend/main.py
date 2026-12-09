@@ -1,0 +1,413 @@
+"""FastAPI backend: secure telemetry ingestion, REST API for the dashboard,
+background AIOps loop and agent scheduler.
+
+Run:  python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from . import api_guardrails, config, detection, security
+from .agents.runner import resolve_mode, run_agents
+from .database import engine, get_db, session_scope
+from .models import (
+    AgentRun, Alert, AuthEvent, AuthStatus, Device, FirmwareVersion, MaintenanceRecommendation,
+    SensorReading, utcnow,
+)
+from .seed import init_db
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("aiops")
+DASHBOARD = config.BASE_DIR / "dashboard" / "index.html"
+
+
+# --------------------------------------------------------------------------- background loops
+async def _housekeeping_loop():
+    while True:
+        try:
+            with session_scope() as db:
+                gone = detection.refresh_device_states(db)
+                security.purge_old_nonces(db)
+            if gone:
+                log.warning("Devices went offline: %s", gone)
+        except Exception:
+            log.exception("housekeeping failed")
+        await asyncio.sleep(15)
+
+
+async def _agent_loop():
+    await asyncio.sleep(min(60, config.AGENT_INTERVAL_SECONDS))
+    while True:
+        try:
+            await asyncio.to_thread(run_agents, "scheduled")
+        except Exception:
+            log.exception("scheduled agent run failed")
+        await asyncio.sleep(config.AGENT_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    api_guardrails.enforce_production_config()
+    for problem in api_guardrails.check_production_config():
+        log.warning("Security configuration: %s", problem)
+    init_db()
+    mode, why = resolve_mode()
+    log.info("Agent mode: %s (%s)", mode, why)
+    tasks = [asyncio.create_task(_housekeeping_loop())]
+    if config.AGENT_INTERVAL_SECONDS > 0:
+        tasks.append(asyncio.create_task(_agent_loop()))
+    yield
+    for t in tasks:
+        t.cancel()
+
+
+_docs = config.APP_ENV != "production"
+app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.1.0", lifespan=lifespan,
+              docs_url="/docs" if _docs else None, redoc_url=None, openapi_url="/openapi.json" if _docs else None)
+app.add_middleware(api_guardrails.GuardrailMiddleware)
+app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET", "POST"],
+                   allow_headers=["Content-Type", "X-Admin-Token", "X-Device-Id", "X-API-Key", "X-Timestamp",
+                                  "X-Nonce", "X-Signature"])
+
+
+def require_admin(request: Request, x_admin_token: Optional[str] = Header(default=None)):
+    ip = api_guardrails.client_ip(request)
+    if api_guardrails.admin_locked(ip):
+        raise HTTPException(status_code=429, detail="Too many invalid admin tokens; try again later.")
+    if config.ADMIN_TOKEN and not (x_admin_token and hmac.compare_digest(x_admin_token, config.ADMIN_TOKEN)):
+        api_guardrails.record_admin_failure(ip)
+        log.warning("Invalid admin token from %s on %s", ip, request.url.path)
+        raise HTTPException(status_code=401, detail="Admin token required (X-Admin-Token header).")
+
+
+def iso(dt: Optional[datetime]) -> Optional[str]:
+    return dt.replace(tzinfo=timezone.utc).isoformat() if dt else None
+
+
+# --------------------------------------------------------------------------- schemas
+class RegisterIn(BaseModel):
+    device_id: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    name: Optional[str] = None
+    device_type: Optional[str] = None
+    zone: Optional[str] = None
+    location: Optional[str] = None
+
+
+class TelemetryIn(BaseModel):
+    # Guardrail: bounds are deliberately wide (physically impossible values must still reach the
+    # spoofing detector) but reject NaN/inf, absurd magnitudes and oversized strings.
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False, str_max_length=64)
+    device_id: str = Field(max_length=64)
+    timestamp: Optional[float | str] = None
+    temperature_c: Optional[float] = Field(None, ge=-1000, le=1000)
+    humidity_pct: Optional[float] = Field(None, ge=-1000, le=1000)
+    battery_pct: Optional[float] = Field(None, ge=-1000, le=1000)
+    battery_voltage_v: Optional[float] = Field(None, ge=-1000, le=1000)
+    supply_voltage_v: Optional[float] = Field(None, ge=-10000, le=10000)
+    current_a: Optional[float] = Field(None, ge=-10000, le=10000)
+    vibration_mm_s: Optional[float] = Field(None, ge=-1000, le=1000)
+    rssi_dbm: Optional[float] = Field(None, ge=-200, le=50)
+    internal_temp_c: Optional[float] = Field(None, ge=-1000, le=1000)
+    firmware_version: Optional[str] = Field(None, max_length=32, pattern=r"^[A-Za-z0-9._+\-]+$")
+    tamper_flag: bool = False
+    error_code: int = Field(0, ge=0, le=65535)
+
+
+def _parse_ts(ts) -> datetime:
+    now = utcnow()
+    try:
+        if isinstance(ts, (int, float)) or (isinstance(ts, str) and ts.replace(".", "", 1).isdigit()):
+            dt = datetime.fromtimestamp(float(ts), timezone.utc).replace(tzinfo=None)
+        elif isinstance(ts, str):
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+        else:
+            return now
+    except (ValueError, OverflowError, OSError):
+        return now
+    return dt if abs((now - dt).total_seconds()) <= config.MAX_CLOCK_SKEW_SECONDS else now
+
+
+# --------------------------------------------------------------------------- device API
+@app.post("/api/v1/devices/register", dependencies=[Depends(require_admin)], tags=["devices"])
+def register_device(body: RegisterIn, db: Session = Depends(get_db)):
+    """Provision a device (or rotate its credentials). Returns the API key and signing secret once."""
+    device = db.scalar(select(Device).where(Device.device_id == body.device_id))
+    if device is None:
+        device = Device(device_id=body.device_id, name=body.name or body.device_id,
+                        device_type=body.device_type or "env_sensor", zone=body.zone or "Unassigned",
+                        location=body.location or "", status="provisioned")
+        db.add(device)
+        db.flush()
+    creds = security.issue_credentials(db, device)
+    db.commit()
+    return creds
+
+
+@app.post("/api/v1/devices/{device_id}/revoke", dependencies=[Depends(require_admin)], tags=["devices"])
+def revoke_device(device_id: str, db: Session = Depends(get_db)):
+    auth = db.scalar(select(AuthStatus).where(AuthStatus.device_id == device_id))
+    if not auth:
+        raise HTTPException(404, "unknown device")
+    auth.auth_state = "revoked"
+    db.commit()
+    return {"device_id": device_id, "auth_state": "revoked"}
+
+
+@app.post("/api/v1/telemetry", tags=["devices"])
+async def ingest(request: Request,
+                 x_device_id: str = Header(default=""), x_api_key: str = Header(default=""),
+                 x_timestamp: str = Header(default=""), x_nonce: str = Header(default=""),
+                 x_signature: str = Header(default="")):
+    body = await request.body()
+    if len(body) > config.MAX_BODY_BYTES:  # also enforced for chunked bodies without Content-Length
+        return JSONResponse(status_code=413, content={"status": "rejected", "reason": "payload_too_large"})
+    ip = api_guardrails.client_ip(request)
+    return await asyncio.to_thread(_ingest_sync, body, ip, x_device_id, x_api_key, x_timestamp, x_nonce, x_signature)
+
+
+def _ingest_sync(body: bytes, ip: str, device_id: str, api_key: str, ts: str, nonce: str, sig: str):
+    with session_scope() as db:
+        res = security.authenticate(db, device_id=device_id, api_key=api_key, timestamp=ts, nonce=nonce,
+                                    signature=sig, body=body, source_ip=ip)
+        if not res.ok:
+            if res.security_alert:
+                sev, title, msg = res.security_alert
+                detection.raise_alert(db, device_id=device_id[:64] or None, severity=sev, category="security",
+                                      title=title, message=msg, source="auth-gateway",
+                                      recommended_action="Investigate source IP; rotate or revoke credentials.")
+            code = 423 if res.reason == "locked" else 401
+            return JSONResponse(status_code=code, content={"status": "rejected", "reason": res.reason})
+
+        try:
+            payload = TelemetryIn.model_validate(json.loads(body))
+        except (ValidationError, json.JSONDecodeError) as exc:
+            return JSONResponse(status_code=422, content={"status": "rejected", "reason": "invalid_payload",
+                                                          "detail": str(exc)[:300]})
+        device = res.device
+        if payload.device_id != device.device_id:
+            detection.raise_alert(db, device_id=device.device_id, severity="critical", category="security",
+                                  title="Device identity mismatch",
+                                  message=f"{device.device_id} credentials used to submit data for "
+                                          f"'{payload.device_id}' (impersonation attempt).", source="auth-gateway")
+            return JSONResponse(status_code=403, content={"status": "rejected", "reason": "identity_mismatch"})
+
+        data = payload.model_dump(exclude={"device_id", "timestamp"})
+        reading = SensorReading(device_id=device.device_id, recorded_at=_parse_ts(payload.timestamp), **data)
+        db.add(reading)
+        db.flush()
+        findings = detection.analyze_reading(db, device, reading)
+        device.last_seen = utcnow()
+        if device.status != "quarantined":
+            device.status = "degraded" if reading.anomaly_flag else "online"
+        device.health_score = detection.compute_health(db, device)
+        return {"status": "accepted", "reading_id": reading.id, "anomaly": reading.anomaly_flag,
+                "anomaly_score": reading.anomaly_score, "findings": findings, "health": device.health_score}
+
+
+# --------------------------------------------------------------------------- dashboard API
+def _device_dict(d: Device) -> dict:
+    return {"device_id": d.device_id, "name": d.name, "type": d.device_type, "zone": d.zone,
+            "location": d.location, "model": d.model, "manufacturer": d.manufacturer, "status": d.status,
+            "firmware": d.current_firmware, "health": d.health_score, "last_seen": iso(d.last_seen),
+            "auth_state": d.auth.auth_state if d.auth else "unprovisioned",
+            "envelope": {"temp": [d.temp_min, d.temp_max], "humidity": [d.hum_min, d.hum_max]}}
+
+
+@app.get("/api/summary", tags=["dashboard"])
+def summary(db: Session = Depends(get_db)):
+    devices = db.scalars(select(Device)).all()
+    since = utcnow() - timedelta(minutes=15)
+    total = db.scalar(select(func.count()).select_from(SensorReading).where(SensorReading.received_at >= since)) or 0
+    anomalies = db.scalar(select(func.count()).select_from(SensorReading).where(
+        SensorReading.received_at >= since, SensorReading.anomaly_flag.is_(True))) or 0
+    fails = db.scalar(select(func.count()).select_from(AuthEvent).where(
+        AuthEvent.timestamp >= utcnow() - timedelta(hours=1), AuthEvent.success.is_(False))) or 0
+    sev = dict(db.execute(select(Alert.severity, func.count()).where(Alert.status == "open")
+                          .group_by(Alert.severity)).all())
+    cat = dict(db.execute(select(Alert.category, func.count()).where(Alert.status == "open")
+                          .group_by(Alert.category)).all())
+    status = {}
+    for d in devices:
+        status[d.status] = status.get(d.status, 0) + 1
+    last_run = db.scalar(select(AgentRun).order_by(AgentRun.id.desc()).limit(1))
+    mode, why = resolve_mode()
+    return {
+        "devices": len(devices), "status": status,
+        "avg_health": round(sum(d.health_score for d in devices) / len(devices), 1) if devices else 0,
+        "readings_15m": total, "anomalies_15m": anomalies,
+        "anomaly_rate_15m": round(anomalies / total, 3) if total else 0,
+        "failed_auth_1h": fails, "open_alerts": sev, "open_alerts_by_category": cat,
+        "agent_mode": mode, "agent_mode_reason": why,
+        "last_agent_run": _run_dict(last_run) if last_run else None, "server_time": iso(utcnow()),
+    }
+
+
+@app.get("/api/devices", tags=["dashboard"])
+def list_devices(db: Session = Depends(get_db)):
+    devices = db.scalars(select(Device).order_by(Device.device_id)).all()
+    latest = {}
+    for d in devices:
+        r = db.scalar(select(SensorReading).where(SensorReading.device_id == d.device_id)
+                      .order_by(SensorReading.recorded_at.desc()).limit(1))
+        latest[d.device_id] = _reading_dict(r) if r else None
+    return [{**_device_dict(d), "latest": latest[d.device_id]} for d in devices]
+
+
+@app.get("/api/devices/{device_id}", tags=["dashboard"])
+def device_detail(device_id: str, db: Session = Depends(get_db)):
+    rep = detection.device_report(db, device_id)
+    if "error" in rep:
+        raise HTTPException(404, rep["error"])
+    return rep
+
+
+def _reading_dict(r: SensorReading) -> dict:
+    return {"id": r.id, "device_id": r.device_id, "t": iso(r.recorded_at), "temperature_c": r.temperature_c,
+            "humidity_pct": r.humidity_pct, "battery_pct": r.battery_pct, "battery_voltage_v": r.battery_voltage_v,
+            "supply_voltage_v": r.supply_voltage_v, "current_a": r.current_a, "vibration_mm_s": r.vibration_mm_s,
+            "rssi_dbm": r.rssi_dbm, "internal_temp_c": r.internal_temp_c, "firmware": r.firmware_version,
+            "tamper": r.tamper_flag, "error_code": r.error_code, "anomaly": r.anomaly_flag,
+            "anomaly_score": r.anomaly_score, "reasons": r.anomaly_reasons}
+
+
+@app.get("/api/readings", tags=["dashboard"])
+def readings(device_id: Optional[str] = None, minutes: int = Query(30, le=1440),
+             anomalies_only: bool = False, limit: int = Query(500, le=5000), db: Session = Depends(get_db)):
+    q = select(SensorReading).where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes))
+    if device_id:
+        q = q.where(SensorReading.device_id == device_id)
+    if anomalies_only:
+        q = q.where(SensorReading.anomaly_flag.is_(True))
+    rows = db.scalars(q.order_by(SensorReading.recorded_at.desc()).limit(limit)).all()
+    return [_reading_dict(r) for r in rows]
+
+
+@app.get("/api/timeseries", tags=["dashboard"])
+def timeseries(metric: str = "temperature_c", minutes: int = Query(30, le=1440), db: Session = Depends(get_db)):
+    if metric not in detection.STAT_METRICS + ("battery_pct", "rssi_dbm", "internal_temp_c"):
+        raise HTTPException(400, "unknown metric")
+    col = getattr(SensorReading, metric)
+    rows = db.execute(select(SensorReading.device_id, SensorReading.recorded_at, col, SensorReading.anomaly_flag)
+                      .where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes))
+                      .order_by(SensorReading.recorded_at)).all()
+    out: dict[str, list] = {}
+    for did, t, v, an in rows:
+        if v is not None:
+            out.setdefault(did, []).append([iso(t), v, an])
+    return out
+
+
+@app.get("/api/alerts", tags=["dashboard"])
+def alerts(status: Optional[str] = None, category: Optional[str] = Query(None, max_length=200),
+           limit: int = Query(100, le=1000), db: Session = Depends(get_db)):
+    q = select(Alert)
+    if status:
+        q = q.where(Alert.status == status)
+    if category:
+        q = q.where(Alert.category.in_([c.strip() for c in category.split(",") if c.strip()]))
+    rows = db.scalars(q.order_by(Alert.updated_at.desc()).limit(limit)).all()
+    return [{"id": a.id, "device_id": a.device_id, "created_at": iso(a.created_at), "updated_at": iso(a.updated_at),
+             "severity": a.severity, "category": a.category, "title": a.title, "message": a.message,
+             "source": a.source, "status": a.status, "occurrences": a.occurrences,
+             "recommended_action": a.recommended_action} for a in rows]
+
+
+@app.post("/api/alerts/{alert_id}/{action}", dependencies=[Depends(require_admin)], tags=["dashboard"])
+def update_alert(alert_id: int, action: str, db: Session = Depends(get_db)):
+    states = {"ack": "acknowledged", "resolve": "resolved", "reopen": "open"}
+    if action not in states:
+        raise HTTPException(400, "action must be ack|resolve|reopen")
+    a = db.get(Alert, alert_id)
+    if not a:
+        raise HTTPException(404, "alert not found")
+    a.status = states[action]
+    a.updated_at = utcnow()
+    db.commit()
+    return {"id": a.id, "status": a.status}
+
+
+@app.get("/api/recommendations", tags=["dashboard"])
+def recommendations(status: Optional[str] = "pending", db: Session = Depends(get_db)):
+    q = select(MaintenanceRecommendation)
+    if status:
+        q = q.where(MaintenanceRecommendation.status == status)
+    rows = db.scalars(q.order_by(MaintenanceRecommendation.created_at.desc()).limit(200)).all()
+    return [{"id": m.id, "device_id": m.device_id, "created_at": iso(m.created_at), "priority": m.priority,
+             "action": m.action, "reason": m.reason, "source": m.source, "status": m.status} for m in rows]
+
+
+@app.get("/api/firmware", tags=["dashboard"])
+def firmware(db: Session = Depends(get_db)):
+    catalog = db.scalars(select(FirmwareVersion).order_by(FirmwareVersion.device_type, FirmwareVersion.version)).all()
+    return {"compliance": detection.firmware_compliance(db),
+            "catalog": [{"device_type": f.device_type, "version": f.version, "latest": f.is_latest,
+                         "approved": f.is_approved, "vulnerable": f.is_vulnerable, "cves": f.cve_ids,
+                         "notes": f.notes, "release_date": iso(f.release_date)} for f in catalog]}
+
+
+@app.get("/api/auth", tags=["dashboard"])
+def auth_overview(db: Session = Depends(get_db)):
+    rows = db.scalars(select(AuthStatus).order_by(AuthStatus.device_id)).all()
+    events = db.scalars(select(AuthEvent).where(AuthEvent.success.is_(False))
+                        .order_by(AuthEvent.timestamp.desc()).limit(50)).all()
+    return {
+        "status": [{"device_id": a.device_id, "auth_state": a.auth_state, "last_auth_at": iso(a.last_auth_at),
+                    "last_result": a.last_auth_result, "total_failures": a.total_failures,
+                    "consecutive_failures": a.consecutive_failures, "locked_until": iso(a.locked_until),
+                    "key_expires_at": iso(a.key_expires_at), "last_source_ip": a.last_source_ip} for a in rows],
+        "recent_failures": [{"device_id": e.device_id, "t": iso(e.timestamp), "ip": e.source_ip,
+                             "reason": e.reason} for e in events],
+    }
+
+
+def _run_dict(r: AgentRun) -> dict:
+    try:
+        report = json.loads(r.report) if r.report else None
+    except json.JSONDecodeError:
+        report = {"raw": r.report}
+    return {"id": r.id, "started_at": iso(r.started_at), "finished_at": iso(r.finished_at), "mode": r.mode,
+            "trigger": r.trigger, "status": r.status, "risk_level": r.risk_level, "summary": r.summary,
+            "report": report, "error": r.error[:2000]}
+
+
+@app.get("/api/agents/runs", tags=["agents"])
+def agent_runs(limit: int = Query(10, le=100), db: Session = Depends(get_db)):
+    return [_run_dict(r) for r in db.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)).all()]
+
+
+@app.post("/api/agents/run", dependencies=[Depends(require_admin)], tags=["agents"])
+async def trigger_agents():
+    run_id = await asyncio.to_thread(run_agents, "manual")
+    if run_id is None:
+        raise HTTPException(409, "An agent run is already in progress.")
+    with session_scope() as db:
+        return _run_dict(db.get(AgentRun, run_id))
+
+
+@app.get("/api/health", tags=["system"])
+def health(db: Session = Depends(get_db)):
+    """Liveness + readiness: also checks the SQL database connection."""
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:  # pragma: no cover - only when the DB is down
+        raise HTTPException(503, f"database unavailable: {type(exc).__name__}")
+    return {"status": "ok", "database": engine.dialect.name, "time": iso(utcnow())}
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(DASHBOARD, headers={"Cache-Control": "no-cache"})

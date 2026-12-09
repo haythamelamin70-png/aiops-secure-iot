@@ -1,0 +1,10 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+pydantic>=2.7
+requests>=2.32
+crewai[anthropic]>=1.0
+# PostgreSQL driver (used by Docker / OCI: DATABASE_URL=postgresql+psycopg://...)
+psycopg[binary]>=3.2
+# Optional MySQL driver:
+# pymysql>=1.1           # MySQL       (DATABASE_URL=mysql+pymysql://...)

@@ -1,0 +1,69 @@
+"""Central configuration, read from environment variables (or a .env file)."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(exist_ok=True)
+
+
+def _load_dotenv() -> None:
+    """Minimal .env loader so the project has no hard dependency on python-dotenv."""
+    env_file = BASE_DIR / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+# Any SQLAlchemy URL works: SQLite (default), PostgreSQL, MySQL ...
+#   postgresql+psycopg://user:pass@localhost:5432/aiops_iot
+#   mysql+pymysql://user:pass@localhost:3306/aiops_iot
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{(DATA_DIR / 'aiops_iot.db').as_posix()}")
+
+# Protects admin endpoints (device provisioning, acknowledging alerts, running agents).
+# Leave empty to disable the check during local development.
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "change-me-admin-token")
+
+# LLM used by the CrewAI agents (LiteLLM model string). Needs ANTHROPIC_API_KEY.
+CREW_LLM_MODEL = os.getenv("CREW_LLM_MODEL", "anthropic/claude-opus-5-5")
+# "auto" -> CrewAI when crewai is installed and an API key is set, otherwise the
+# built-in rule-based agents. "crewai" forces CrewAI, "rules" forces the fallback.
+AGENT_MODE = os.getenv("AGENT_MODE", "auto").lower()
+# Seconds between autonomous agent cycles (0 disables the scheduler).
+AGENT_INTERVAL_SECONDS = int(os.getenv("AGENT_INTERVAL_SECONDS", "120"))
+
+# --- Agent guardrails (per agent run)
+AGENT_MAX_ALERTS = int(os.getenv("AGENT_MAX_ALERTS", "15"))
+AGENT_MAX_RECOMMENDATIONS = int(os.getenv("AGENT_MAX_RECOMMENDATIONS", "20"))
+AGENT_MAX_QUARANTINES = int(os.getenv("AGENT_MAX_QUARANTINES", "3"))
+AGENT_MAX_SECONDS = int(os.getenv("AGENT_MAX_SECONDS", "300"))          # per agent
+AGENT_MAX_RPM = int(os.getenv("AGENT_MAX_RPM", "30"))                   # LLM requests per minute
+AGENT_LLM_TIMEOUT_SECONDS = int(os.getenv("AGENT_LLM_TIMEOUT_SECONDS", "120"))
+
+# --- API guardrails
+# "production" refuses to start with a weak/default ADMIN_TOKEN and hides the API docs.
+APP_ENV = os.getenv("APP_ENV", "development").lower()
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
+MAX_BODY_BYTES = int(os.getenv("MAX_BODY_BYTES", "16384"))
+RATE_LIMIT_TELEMETRY_PER_MIN = int(os.getenv("RATE_LIMIT_TELEMETRY_PER_MIN", "3000"))  # per source IP (a site gateway may front many devices)
+RATE_LIMIT_ADMIN_PER_MIN = int(os.getenv("RATE_LIMIT_ADMIN_PER_MIN", "60"))            # per source IP
+RATE_LIMIT_READ_PER_MIN = int(os.getenv("RATE_LIMIT_READ_PER_MIN", "1200"))            # per source IP
+ADMIN_FAIL_LOCK_THRESHOLD = int(os.getenv("ADMIN_FAIL_LOCK_THRESHOLD", "10"))          # bad tokens / 15 min
+
+# Security parameters
+MAX_CLOCK_SKEW_SECONDS = int(os.getenv("MAX_CLOCK_SKEW_SECONDS", "300"))
+LOCKOUT_THRESHOLD = int(os.getenv("LOCKOUT_THRESHOLD", "5"))
+LOCKOUT_MINUTES = int(os.getenv("LOCKOUT_MINUTES", "10"))
+KEY_TTL_DAYS = int(os.getenv("KEY_TTL_DAYS", "90"))
+
+# Device is considered offline after this many seconds without telemetry.
+OFFLINE_AFTER_SECONDS = int(os.getenv("OFFLINE_AFTER_SECONDS", "90"))

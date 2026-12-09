@@ -1,0 +1,56 @@
+# Local stack: PostgreSQL + backend (API, agents, dashboard) + sensor simulator.
+#   docker compose up --build            -> dashboard on http://localhost:8000
+#   docker compose run --rm simulator    -> replay the scenario timeline again
+name: aiops-iot
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aiops_iot}
+      POSTGRES_USER: ${POSTGRES_USER:-aiops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aiops-local-password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build: .
+    image: ${IMAGE_REGISTRY:-local}/aiops-backend:${IMAGE_TAG:-dev}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-aiops}:${POSTGRES_PASSWORD:-aiops-local-password}@db:5432/${POSTGRES_DB:-aiops_iot}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-change-me-admin-token}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CREW_LLM_MODEL: ${CREW_LLM_MODEL:-anthropic/claude-opus-5-5}
+      AGENT_MODE: ${AGENT_MODE:-auto}
+      AGENT_INTERVAL_SECONDS: ${AGENT_INTERVAL_SECONDS:-120}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+
+  simulator:
+    build: ./simulator
+    image: ${IMAGE_REGISTRY:-local}/aiops-simulator:${IMAGE_TAG:-dev}
+    restart: "no"
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      SIM_BACKEND_URL: http://backend:8000
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-change-me-admin-token}
+      SIM_INTERVAL: ${SIM_INTERVAL:-2}
+      SIM_TICKS: ${SIM_TICKS:-100}
+      SIM_CYCLES: ${SIM_CYCLES:-1}
+      SIM_WAIT_SECONDS: "120"
+    command: ["--quiet"]
+
+volumes:
+  pgdata:

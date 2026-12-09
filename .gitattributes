@@ -1,0 +1,5 @@
+# Keep LF everywhere: these files run on Linux (containers, OCI VM, GitHub runners).
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary

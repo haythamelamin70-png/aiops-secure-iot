@@ -1,0 +1,29 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+id_*
+infra/terraform/terraform.tfvars
+
+# Runtime data
+data/
+*.db
+*.db-shm
+*.db-wal
+sample_sensor_data.csv
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+crash.log

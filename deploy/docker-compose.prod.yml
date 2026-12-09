@@ -1,0 +1,69 @@
+# Production stack on the OCI compute instance. Images come from OCI Container Registry (OCIR).
+# Values are read from /opt/aiops/.env (written by cloud-init / the deploy workflow).
+name: aiops-iot
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aiops_iot}
+      POSTGRES_USER: ${POSTGRES_USER:-aiops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - /opt/aiops/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  backend:
+    image: ${IMAGE_REGISTRY:?set IMAGE_REGISTRY}/aiops-backend:${IMAGE_TAG:-latest}
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-aiops}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aiops_iot}
+      APP_ENV: production            # refuses weak ADMIN_TOKEN, hides /docs
+      CORS_ORIGINS: ${CORS_ORIGINS:-}  # dashboard is same-origin; empty = no cross-origin access
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CREW_LLM_MODEL: ${CREW_LLM_MODEL:-anthropic/claude-opus-5-5}
+      AGENT_MODE: ${AGENT_MODE:-auto}
+      AGENT_INTERVAL_SECONDS: ${AGENT_INTERVAL_SECONDS:-300}
+    expose: ["8000"]
+    logging: *logging
+
+  proxy:
+    image: caddy:2-alpine
+    restart: always
+    depends_on: [backend]
+    ports: ["80:80", "443:443"]
+    environment:
+      # ":80" serves plain HTTP on the public IP; set SITE_ADDRESS=iot.example.com for automatic HTTPS.
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/aiops/caddy:/data
+    logging: *logging
+
+  # Continuous demo traffic; enabled when COMPOSE_PROFILES=demo is set in /opt/aiops/.env.
+  simulator:
+    image: ${IMAGE_REGISTRY}/aiops-simulator:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    profiles: ["demo"]
+    depends_on: [backend]
+    environment:
+      SIM_BACKEND_URL: http://backend:8000
+      ADMIN_TOKEN: ${ADMIN_TOKEN}
+      SIM_INTERVAL: ${SIM_INTERVAL:-5}
+      SIM_TICKS: ${SIM_TICKS:-100}
+      SIM_CYCLES: "0"
+      SIM_WAIT_SECONDS: "300"
+    command: ["--quiet"]
+    logging: *logging

@@ -1,0 +1,98 @@
+name: Deploy to OCI
+
+# Builds multi-arch images (amd64 + arm64 for Ampere A1), pushes them to OCI Container
+# Registry and rolls the stack on the OCI VM over SSH.
+#
+# Required repository secrets:
+#   OCIR_REGISTRY   e.g. uk-london-1.ocir.io/<tenancy-namespace>   (terraform output image_registry)
+#   OCIR_USERNAME   <tenancy-namespace>/<oci-username>
+#   OCIR_TOKEN      OCI auth token
+#   OCI_VM_HOST     public IP of the VM                           (terraform output public_ip)
+#   OCI_VM_SSH_KEY  private key matching terraform's ssh_public_key
+# Required repository variable:
+#   OCI_DEPLOY_ENABLED = true   (keeps this workflow skipped until OCI is set up)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to deploy (default: this commit SHA)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  build-push:
+    if: vars.OCI_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: echo "tag=${{ inputs.tag || github.sha }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to OCIR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.OCIR_REGISTRY }}
+          username: ${{ secrets.OCIR_USERNAME }}
+          password: ${{ secrets.OCIR_TOKEN }}
+      - name: Build & push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ secrets.OCIR_REGISTRY }}/aiops-backend:${{ steps.tag.outputs.tag }}
+            ${{ secrets.OCIR_REGISTRY }}/aiops-backend:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - name: Build & push simulator
+        uses: docker/build-push-action@v6
+        with:
+          context: ./simulator
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ secrets.OCIR_REGISTRY }}/aiops-simulator:${{ steps.tag.outputs.tag }}
+            ${{ secrets.OCIR_REGISTRY }}/aiops-simulator:latest
+          cache-from: type=gha,scope=simulator
+          cache-to: type=gha,mode=max,scope=simulator
+
+  deploy:
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.OCI_VM_SSH_KEY }}
+          HOST: ${{ secrets.OCI_VM_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -T 15 "$HOST" >> ~/.ssh/known_hosts
+      - name: Sync deploy files and roll out
+        env:
+          HOST: ${{ secrets.OCI_VM_HOST }}
+          TAG: ${{ needs.build-push.outputs.tag }}
+        run: |
+          SSH="ssh -i ~/.ssh/id_deploy -o BatchMode=yes ubuntu@$HOST"
+          scp -i ~/.ssh/id_deploy deploy/docker-compose.prod.yml deploy/Caddyfile deploy/deploy.sh ubuntu@$HOST:/tmp/
+          $SSH "sudo install -m 644 /tmp/docker-compose.prod.yml /tmp/Caddyfile /opt/aiops/ && sudo install -m 755 /tmp/deploy.sh /opt/aiops/"
+          $SSH "sudo /opt/aiops/deploy.sh '$TAG'"
+      - name: Verify public endpoint
+        env:
+          HOST: ${{ secrets.OCI_VM_HOST }}
+        run: curl -fsS --retry 10 --retry-delay 5 --retry-all-errors "http://$HOST/api/health"

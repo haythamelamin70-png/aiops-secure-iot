@@ -1,0 +1,36 @@
+#cloud-config
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - curl
+  - netfilter-persistent
+  - iptables-persistent
+
+write_files:
+  - path: /opt/aiops/docker-compose.prod.yml
+    permissions: "0644"
+    encoding: b64
+    content: ${base64encode(compose_file)}
+  - path: /opt/aiops/Caddyfile
+    permissions: "0644"
+    encoding: b64
+    content: ${base64encode(caddyfile)}
+  - path: /opt/aiops/deploy.sh
+    permissions: "0755"
+    encoding: b64
+    content: ${base64encode(deploy_sh)}
+  - path: /opt/aiops/.env
+    permissions: "0600"
+    encoding: b64
+    content: ${base64encode(env_file)}
+
+runcmd:
+  # OCI Ubuntu images ship an iptables policy that only allows SSH: open HTTP/HTTPS.
+  - iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+  - iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+  - netfilter-persistent save
+  - systemctl enable --now docker
+  - usermod -aG docker ubuntu
+  - mkdir -p /opt/aiops/pgdata /opt/aiops/caddy
+  - /opt/aiops/deploy.sh "$(grep '^IMAGE_TAG=' /opt/aiops/.env | cut -d= -f2)" > /var/log/aiops-deploy.log 2>&1 || true

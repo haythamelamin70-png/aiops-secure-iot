@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+region           = "uk-london-1"
+compartment_ocid = "ocid1.compartment.oc1..aaaa..."
+ssh_public_key   = "ssh-ed25519 AAAA... deploy@aiops"
+admin_cidr       = "0.0.0.0/0" # narrow to your IP/32 if you deploy only from your machine
+
+ocir_username   = "<tenancy-namespace>/<oci-username>"
+ocir_auth_token = "<auth token from OCI console>"
+
+# Optional
+anthropic_api_key     = ""
+site_address          = ":80"
+instance_shape        = "VM.Standard.A1.Flex"
+enable_demo_simulator = true
