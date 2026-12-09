@@ -17,6 +17,8 @@ packages:
   - netfilter-persistent
 
 runcmd:
+  # 4 GB swap so the image build also works on the 1 GB Always Free VM.Standard.E2.1.Micro.
+  - [sh, -c, "if [ ! -f /swapfile ]; then fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab; fi"]
   # OCI Ubuntu images only allow SSH in the host firewall: open HTTP/HTTPS.
   - iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
   - iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
