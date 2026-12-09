@@ -12,8 +12,10 @@ set_env() {  # set_env KEY VALUE  (update or append in .env)
   if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi
 }
 
+set -a
 # shellcheck disable=SC1091
-set -a; source .env; set +a
+source .env
+set +a
 MODE="${DEPLOY_MODE:-registry}"
 REF="${1:-}"
 

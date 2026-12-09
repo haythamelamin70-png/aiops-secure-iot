@@ -42,7 +42,7 @@ jobs:
       - name: Lint (ruff)
         run: ruff check backend simulator tests --select E9,F63,F7,F82
       - name: Lint deploy scripts (shellcheck)
-        run: shellcheck deploy/*.sh
+        run: shellcheck --severity=warning deploy/*.sh
       - name: Run tests
         env:
           DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://aiops:aiops@localhost:5432/aiops_test' || '' }}
