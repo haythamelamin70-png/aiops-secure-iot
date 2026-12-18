@@ -42,8 +42,11 @@ else
 fi
 docker image prune -f >/dev/null
 
+# Ask the backend itself (its container health check calls /api/health). Going through the proxy
+# would not work reliably once SITE_ADDRESS is a domain name.
 for _ in $(seq 1 60); do
-  if curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
+  ID="$("${COMPOSE[@]}" ps -q backend || true)"
+  if [[ -n "$ID" && "$(docker inspect -f '{{.State.Health.Status}}' "$ID" 2>/dev/null)" == "healthy" ]]; then
     echo "Deployed ${TAG} (${MODE} mode): healthy."
     exit 0
   fi

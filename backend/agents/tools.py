@@ -16,6 +16,11 @@ VALID_CATEGORY = {"environmental", "equipment", "power", "security", "firmware",
 VALID_PRIORITY = {"low", "medium", "high", "urgent"}
 
 
+def _window(minutes) -> int:
+    """Time window chosen by a model: keep it between one minute and one day."""
+    return max(1, min(int(minutes), 1440))
+
+
 def _dump(obj) -> str:
     return json.dumps(obj, default=str, indent=1)
 
@@ -32,12 +37,12 @@ def get_device_report(device_id: str) -> str:
 
 def get_anomaly_scan(minutes: int = 30) -> str:
     with session_scope() as db:
-        return _dump(detection.anomaly_scan(db, int(minutes)))
+        return _dump(detection.anomaly_scan(db, _window(minutes)))
 
 
 def get_security_report(minutes: int = 60) -> str:
     with session_scope() as db:
-        return _dump(detection.security_report(db, int(minutes)))
+        return _dump(detection.security_report(db, _window(minutes)))
 
 
 def get_firmware_compliance() -> str:

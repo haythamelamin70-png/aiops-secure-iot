@@ -181,13 +181,19 @@ class Simulator:
 
     # -- provisioning ----------------------------------------------------------
     def register_all(self) -> None:
+        active = []
         for d in self.devices:
             resp = self.http.post(f"{self.url}/api/v1/devices/register",
                                   json={"device_id": d.device_id, "device_type": d.device_type, "zone": d.zone},
                                   headers={"X-Admin-Token": self.admin_token}, timeout=15)
+            if resp.status_code == 409:  # an operator revoked it: respect that decision
+                print(f"{d.device_id} is revoked; skipping it.")
+                continue
             resp.raise_for_status()
             creds = resp.json()
             d.api_key, d.secret = creds["api_key"], creds["signing_secret"]
+            active.append(d)
+        self.devices = active
         print(f"Registered {len(self.devices)} devices with fresh credentials.")
 
     # -- transport -------------------------------------------------------------
@@ -227,7 +233,7 @@ class Simulator:
     # -- attacks ---------------------------------------------------------------
     def _attacks(self, tick: int, active: set[str]) -> None:
         by_id = {d.device_id: d for d in self.devices}
-        if "brute_force" in active:
+        if "brute_force" in active and "CLD-C03" in by_id:
             victim = by_id["CLD-C03"]
             for _ in range(2):
                 self.send(victim, victim.reading(tick, set()), api_key="dk_" + secrets.token_urlsafe(24),
@@ -235,7 +241,7 @@ class Simulator:
         if "replay_attack" in active and self._captured:
             headers, body, payload = self._captured
             self._post(headers, body, payload, "replay_attack")
-        if "payload_tamper" in active:
+        if "payload_tamper" in active and "CLD-C01" in by_id:
             d = by_id["CLD-C01"]
             self.send(d, d.reading(tick, set()), tamper_after_sign=True, label="payload_tamper")
         if "rogue_device" in active:

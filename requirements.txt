@@ -4,6 +4,7 @@ sqlalchemy>=2.0
 pydantic>=2.7
 requests>=2.32
 crewai[anthropic]>=1.0
+jinja2>=3.1              # crewai 1.15.53 imports it but does not declare it
 # PostgreSQL driver (used by Docker / OCI: DATABASE_URL=postgresql+psycopg://...)
 psycopg[binary]>=3.2
 # Optional MySQL driver:

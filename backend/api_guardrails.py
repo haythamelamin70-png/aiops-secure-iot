@@ -88,6 +88,10 @@ class GuardrailMiddleware(BaseHTTPMiddleware):
         path, method = request.url.path, request.method
         ip = client_ip(request)
 
+        # 0. A NUL character is never valid input here, and PostgreSQL cannot store or compare it
+        if "\x00" in path or "%00" in request.url.query:
+            return JSONResponse({"status": "rejected", "reason": "invalid_character"}, status_code=400)
+
         # 1. Request size limit (telemetry and admin writes are small JSON documents)
         if method in ("POST", "PUT", "PATCH"):
             length = request.headers.get("content-length")
