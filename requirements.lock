@@ -106,6 +106,8 @@ idna==3.22
     #   anyio
     #   httpx
     #   requests
+jinja2==3.1.6
+    # via -r requirements.txt
 jiter==0.21.0
     # via
     #   anthropic
@@ -137,6 +139,8 @@ markdown-it-py==4.4.0
     #   mdit-py-plugins
     #   rich
     #   textual
+markupsafe==3.0.4
+    # via jinja2
 mcp==1.30.0
     # via crewai
 mdit-py-plugins==0.8.0

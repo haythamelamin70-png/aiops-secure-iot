@@ -14,6 +14,7 @@ os.environ["ADMIN_TOKEN"] = "test-admin"
 os.environ["AGENT_MODE"] = "rules"
 os.environ["AGENT_INTERVAL_SECONDS"] = "0"
 
+import crewai  # noqa: E402,F401  (a hard import: a broken CrewAI install must fail, not skip)
 import pytest  # noqa: E402
 
 from backend import config  # noqa: E402
@@ -21,8 +22,6 @@ from backend.agents import runner  # noqa: E402
 from backend.database import session_scope  # noqa: E402
 from backend.models import AgentRun  # noqa: E402
 from backend.seed import init_db  # noqa: E402
-
-pytest.importorskip("crewai")
 
 GOOD_REPORT = {"risk_level": "high", "summary": "Cold storage needs attention today.",
                "health_findings": ["CLD-C01 degraded"], "anomaly_findings": [], "security_findings": [],
