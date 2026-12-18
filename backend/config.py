@@ -40,6 +40,8 @@ CREW_LLM_MODEL = os.getenv("CREW_LLM_MODEL", "anthropic/claude-opus-5-5")
 AGENT_MODE = os.getenv("AGENT_MODE", "auto").lower()
 # Seconds between autonomous agent cycles (0 disables the scheduler).
 AGENT_INTERVAL_SECONDS = int(os.getenv("AGENT_INTERVAL_SECONDS", "120"))
+# Scheduled CrewAI cycles call a paid LLM, so they never run more often than this.
+CREW_INTERVAL_SECONDS = int(os.getenv("CREW_INTERVAL_SECONDS", "900"))
 
 # --- Agent guardrails (per agent run)
 AGENT_MAX_ALERTS = int(os.getenv("AGENT_MAX_ALERTS", "15"))
@@ -58,6 +60,17 @@ RATE_LIMIT_TELEMETRY_PER_MIN = int(os.getenv("RATE_LIMIT_TELEMETRY_PER_MIN", "30
 RATE_LIMIT_ADMIN_PER_MIN = int(os.getenv("RATE_LIMIT_ADMIN_PER_MIN", "60"))            # per source IP
 RATE_LIMIT_READ_PER_MIN = int(os.getenv("RATE_LIMIT_READ_PER_MIN", "1200"))            # per source IP
 ADMIN_FAIL_LOCK_THRESHOLD = int(os.getenv("ADMIN_FAIL_LOCK_THRESHOLD", "10"))          # bad tokens / 15 min
+
+# When true, every GET /api/* endpoint except /api/health also needs the admin token
+# (recommended when the dashboard is reachable from the internet).
+REQUIRE_AUTH_FOR_READS = os.getenv("REQUIRE_AUTH_FOR_READS", "false").lower() in ("1", "true", "yes")
+
+# Delete readings, auth events and agent runs older than this many days (0 = keep everything).
+DATA_RETENTION_DAYS = int(os.getenv("DATA_RETENTION_DAYS", "0"))
+
+# Close open non-security warnings/infos that have not recurred for this many hours (0 = never).
+# Critical, security and firmware alerts always wait for a person.
+ALERT_AUTO_RESOLVE_HOURS = int(os.getenv("ALERT_AUTO_RESOLVE_HOURS", "24"))
 
 # Security parameters
 MAX_CLOCK_SKEW_SECONDS = int(os.getenv("MAX_CLOCK_SKEW_SECONDS", "300"))

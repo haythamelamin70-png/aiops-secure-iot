@@ -9,6 +9,7 @@ import asyncio
 import hmac
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -16,12 +17,13 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from . import api_guardrails, config, detection, security
-from .agents.runner import resolve_mode, run_agents
+from .agents.guardrails import QUARANTINE_RELEASED
+from .agents.runner import close_interrupted_runs, resolve_mode, run_agents
 from .database import engine, get_db, session_scope
 from .models import (
     AgentRun, Alert, AuthEvent, AuthStatus, Device, FirmwareVersion, MaintenanceRecommendation,
@@ -36,11 +38,17 @@ DASHBOARD = config.BASE_DIR / "dashboard" / "index.html"
 
 # --------------------------------------------------------------------------- background loops
 async def _housekeeping_loop():
+    last_purge = 0.0
     while True:
         try:
             with session_scope() as db:
                 gone = detection.refresh_device_states(db)
                 security.purge_old_nonces(db)
+                detection.resolve_stale_alerts(db)
+                if time.monotonic() - last_purge > 3600 or not last_purge:
+                    last_purge = time.monotonic()
+                    if removed := detection.purge_old_data(db):
+                        log.info("Data retention: removed %d old rows", removed)
             if gone:
                 log.warning("Devices went offline: %s", gone)
         except Exception:
@@ -55,7 +63,10 @@ async def _agent_loop():
             await asyncio.to_thread(run_agents, "scheduled")
         except Exception:
             log.exception("scheduled agent run failed")
-        await asyncio.sleep(config.AGENT_INTERVAL_SECONDS)
+        interval = config.AGENT_INTERVAL_SECONDS
+        if resolve_mode()[0] == "crewai":  # paid LLM calls: enforce a minimum interval
+            interval = max(interval, config.CREW_INTERVAL_SECONDS)
+        await asyncio.sleep(interval)
 
 
 @asynccontextmanager
@@ -64,6 +75,8 @@ async def lifespan(_app: FastAPI):
     for problem in api_guardrails.check_production_config():
         log.warning("Security configuration: %s", problem)
     init_db()
+    if n := close_interrupted_runs():
+        log.warning("Marked %d interrupted agent run(s) as failed", n)
     mode, why = resolve_mode()
     log.info("Agent mode: %s (%s)", mode, why)
     tasks = [asyncio.create_task(_housekeeping_loop())]
@@ -75,7 +88,7 @@ async def lifespan(_app: FastAPI):
 
 
 _docs = config.APP_ENV != "production"
-app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.1.0", lifespan=lifespan,
+app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.2.0", lifespan=lifespan,
               docs_url="/docs" if _docs else None, redoc_url=None, openapi_url="/openapi.json" if _docs else None)
 app.add_middleware(api_guardrails.GuardrailMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET", "POST"],
@@ -87,10 +100,21 @@ def require_admin(request: Request, x_admin_token: Optional[str] = Header(defaul
     ip = api_guardrails.client_ip(request)
     if api_guardrails.admin_locked(ip):
         raise HTTPException(status_code=429, detail="Too many invalid admin tokens; try again later.")
-    if config.ADMIN_TOKEN and not (x_admin_token and hmac.compare_digest(x_admin_token, config.ADMIN_TOKEN)):
-        api_guardrails.record_admin_failure(ip)
-        log.warning("Invalid admin token from %s on %s", ip, request.url.path)
+    if config.ADMIN_TOKEN and not (
+            x_admin_token and hmac.compare_digest(x_admin_token.encode(), config.ADMIN_TOKEN.encode())):
+        if x_admin_token:  # a missing token is not a guess
+            api_guardrails.record_admin_failure(ip)
+            log.warning("Invalid admin token from %s on %s", ip, request.url.path)
         raise HTTPException(status_code=401, detail="Admin token required (X-Admin-Token header).")
+
+
+def require_read(request: Request, x_admin_token: Optional[str] = Header(default=None)):
+    """Optional protection of the dashboard's read API (REQUIRE_AUTH_FOR_READS=true)."""
+    if config.REQUIRE_AUTH_FOR_READS:
+        require_admin(request, x_admin_token)
+
+
+READ = [Depends(require_read)]
 
 
 def iso(dt: Optional[datetime]) -> Optional[str]:
@@ -100,10 +124,10 @@ def iso(dt: Optional[datetime]) -> Optional[str]:
 # --------------------------------------------------------------------------- schemas
 class RegisterIn(BaseModel):
     device_id: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
-    name: Optional[str] = None
-    device_type: Optional[str] = None
-    zone: Optional[str] = None
-    location: Optional[str] = None
+    name: Optional[str] = Field(None, max_length=120)  # limits match the column sizes in models.py
+    device_type: Optional[str] = Field(None, max_length=40)
+    zone: Optional[str] = Field(None, max_length=60)
+    location: Optional[str] = Field(None, max_length=120)
 
 
 class TelemetryIn(BaseModel):
@@ -167,6 +191,27 @@ def revoke_device(device_id: str, db: Session = Depends(get_db)):
     return {"device_id": device_id, "auth_state": "revoked"}
 
 
+@app.post("/api/v1/devices/{device_id}/release", dependencies=[Depends(require_admin)], tags=["devices"])
+def release_device(device_id: str, request: Request, db: Session = Depends(get_db)):
+    """Human decision: trust a quarantined device again. Earlier evidence stops counting; new
+    evidence (or a device that still reports tampering / unapproved firmware) re-quarantines it."""
+    device = db.scalar(select(Device).where(Device.device_id == device_id))
+    if not device:
+        raise HTTPException(404, "unknown device")
+    if device.status != "quarantined":
+        raise HTTPException(409, "device is not quarantined")
+    silent = not device.last_seen or (utcnow() - device.last_seen).total_seconds() > config.OFFLINE_AFTER_SECONDS
+    device.status = "offline" if silent else "online"
+    security.record_event(db, device_id, api_guardrails.client_ip(request), True, QUARANTINE_RELEASED)
+    for a in db.scalars(select(Alert).where(Alert.device_id == device_id, Alert.status != "resolved",
+                                            Alert.title == "Device quarantined by security agent")):
+        a.status, a.updated_at = "resolved", utcnow()
+    db.flush()
+    device.health_score = detection.compute_health(db, device)
+    db.commit()
+    return {"device_id": device_id, "status": device.status}
+
+
 @app.post("/api/v1/telemetry", tags=["devices"])
 async def ingest(request: Request,
                  x_device_id: str = Header(default=""), x_api_key: str = Header(default=""),
@@ -194,15 +239,16 @@ def _ingest_sync(body: bytes, ip: str, device_id: str, api_key: str, ts: str, no
 
         try:
             payload = TelemetryIn.model_validate(json.loads(body))
-        except (ValidationError, json.JSONDecodeError) as exc:
+        except (ValueError, RecursionError) as exc:  # bad JSON, bad UTF-8 or schema violation
             return JSONResponse(status_code=422, content={"status": "rejected", "reason": "invalid_payload",
                                                           "detail": str(exc)[:300]})
         device = res.device
         if payload.device_id != device.device_id:
+            security.record_event(db, device.device_id, ip, False, "identity_mismatch")
             detection.raise_alert(db, device_id=device.device_id, severity="critical", category="security",
                                   title="Device identity mismatch",
                                   message=f"{device.device_id} credentials used to submit data for "
-                                          f"'{payload.device_id}' (impersonation attempt).", source="auth-gateway")
+                                          f"{payload.device_id!r} (impersonation attempt).", source="auth-gateway")
             return JSONResponse(status_code=403, content={"status": "rejected", "reason": "identity_mismatch"})
 
         data = payload.model_dump(exclude={"device_id", "timestamp"})
@@ -227,13 +273,14 @@ def _device_dict(d: Device) -> dict:
             "envelope": {"temp": [d.temp_min, d.temp_max], "humidity": [d.hum_min, d.hum_max]}}
 
 
-@app.get("/api/summary", tags=["dashboard"])
+@app.get("/api/summary", dependencies=READ, tags=["dashboard"])
 def summary(db: Session = Depends(get_db)):
     devices = db.scalars(select(Device)).all()
     since = utcnow() - timedelta(minutes=15)
-    total = db.scalar(select(func.count()).select_from(SensorReading).where(SensorReading.received_at >= since)) or 0
+    # recorded_at is indexed (received_at is not): this runs on every dashboard refresh
+    total = db.scalar(select(func.count()).select_from(SensorReading).where(SensorReading.recorded_at >= since)) or 0
     anomalies = db.scalar(select(func.count()).select_from(SensorReading).where(
-        SensorReading.received_at >= since, SensorReading.anomaly_flag.is_(True))) or 0
+        SensorReading.recorded_at >= since, SensorReading.anomaly_flag.is_(True))) or 0
     fails = db.scalar(select(func.count()).select_from(AuthEvent).where(
         AuthEvent.timestamp >= utcnow() - timedelta(hours=1), AuthEvent.success.is_(False))) or 0
     sev = dict(db.execute(select(Alert.severity, func.count()).where(Alert.status == "open")
@@ -256,7 +303,7 @@ def summary(db: Session = Depends(get_db)):
     }
 
 
-@app.get("/api/devices", tags=["dashboard"])
+@app.get("/api/devices", dependencies=READ, tags=["dashboard"])
 def list_devices(db: Session = Depends(get_db)):
     devices = db.scalars(select(Device).order_by(Device.device_id)).all()
     latest = {}
@@ -267,7 +314,7 @@ def list_devices(db: Session = Depends(get_db)):
     return [{**_device_dict(d), "latest": latest[d.device_id]} for d in devices]
 
 
-@app.get("/api/devices/{device_id}", tags=["dashboard"])
+@app.get("/api/devices/{device_id}", dependencies=READ, tags=["dashboard"])
 def device_detail(device_id: str, db: Session = Depends(get_db)):
     rep = detection.device_report(db, device_id)
     if "error" in rep:
@@ -284,7 +331,7 @@ def _reading_dict(r: SensorReading) -> dict:
             "anomaly_score": r.anomaly_score, "reasons": r.anomaly_reasons}
 
 
-@app.get("/api/readings", tags=["dashboard"])
+@app.get("/api/readings", dependencies=READ, tags=["dashboard"])
 def readings(device_id: Optional[str] = None, minutes: int = Query(30, le=1440),
              anomalies_only: bool = False, limit: int = Query(500, le=5000), db: Session = Depends(get_db)):
     q = select(SensorReading).where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes))
@@ -296,22 +343,33 @@ def readings(device_id: Optional[str] = None, minutes: int = Query(30, le=1440),
     return [_reading_dict(r) for r in rows]
 
 
-@app.get("/api/timeseries", tags=["dashboard"])
-def timeseries(metric: str = "temperature_c", minutes: int = Query(30, le=1440), db: Session = Depends(get_db)):
+@app.get("/api/timeseries", dependencies=READ, tags=["dashboard"])
+def timeseries(metric: str = "temperature_c", minutes: int = Query(30, ge=1, le=1440),
+               zone: Optional[str] = Query(None, max_length=60), max_points: int = Query(400, ge=10, le=5000),
+               db: Session = Depends(get_db)):
+    """Per-device series, thinned to about max_points each (anomalous points are preferred)."""
     if metric not in detection.STAT_METRICS + ("battery_pct", "rssi_dbm", "internal_temp_c"):
         raise HTTPException(400, "unknown metric")
     col = getattr(SensorReading, metric)
-    rows = db.execute(select(SensorReading.device_id, SensorReading.recorded_at, col, SensorReading.anomaly_flag)
-                      .where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes))
-                      .order_by(SensorReading.recorded_at)).all()
+    q = (select(SensorReading.device_id, SensorReading.recorded_at, col, SensorReading.anomaly_flag)
+         .where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes), col.is_not(None)))
+    if zone:
+        q = q.where(SensorReading.device_id.in_(select(Device.device_id).where(Device.zone == zone)))
     out: dict[str, list] = {}
-    for did, t, v, an in rows:
-        if v is not None:
-            out.setdefault(did, []).append([iso(t), v, an])
-    return out
+    for did, t, v, an in db.execute(q.order_by(SensorReading.recorded_at)):
+        out.setdefault(did, []).append([t, v, an])
+    return {did: [[iso(t), v, an] for t, v, an in _thin(pts, max_points)] for did, pts in out.items()}
 
 
-@app.get("/api/alerts", tags=["dashboard"])
+def _thin(points: list, limit: int) -> list:
+    if len(points) <= limit:
+        return points
+    step = -(-len(points) // limit)  # ceiling division
+    buckets = (points[i:i + step] for i in range(0, len(points) - 1, step))
+    return [next((p for p in b if p[2]), b[0]) for b in buckets] + [points[-1]]
+
+
+@app.get("/api/alerts", dependencies=READ, tags=["dashboard"])
 def alerts(status: Optional[str] = None, category: Optional[str] = Query(None, max_length=200),
            limit: int = Query(100, le=1000), db: Session = Depends(get_db)):
     q = select(Alert)
@@ -340,17 +398,30 @@ def update_alert(alert_id: int, action: str, db: Session = Depends(get_db)):
     return {"id": a.id, "status": a.status}
 
 
-@app.get("/api/recommendations", tags=["dashboard"])
-def recommendations(status: Optional[str] = "pending", db: Session = Depends(get_db)):
+@app.get("/api/recommendations", dependencies=READ, tags=["dashboard"])
+def recommendations(status: Optional[str] = Query("pending", max_length=60), db: Session = Depends(get_db)):
     q = select(MaintenanceRecommendation)
     if status:
-        q = q.where(MaintenanceRecommendation.status == status)
+        q = q.where(MaintenanceRecommendation.status.in_([s.strip() for s in status.split(",")]))
     rows = db.scalars(q.order_by(MaintenanceRecommendation.created_at.desc()).limit(200)).all()
     return [{"id": m.id, "device_id": m.device_id, "created_at": iso(m.created_at), "priority": m.priority,
              "action": m.action, "reason": m.reason, "source": m.source, "status": m.status} for m in rows]
 
 
-@app.get("/api/firmware", tags=["dashboard"])
+@app.post("/api/recommendations/{rec_id}/{action}", dependencies=[Depends(require_admin)], tags=["dashboard"])
+def update_recommendation(rec_id: int, action: str, db: Session = Depends(get_db)):
+    states = {"schedule": "scheduled", "done": "done", "reopen": "pending"}
+    if action not in states:
+        raise HTTPException(400, "action must be schedule|done|reopen")
+    rec = db.get(MaintenanceRecommendation, rec_id)
+    if not rec:
+        raise HTTPException(404, "recommendation not found")
+    rec.status = states[action]
+    db.commit()
+    return {"id": rec.id, "status": rec.status}
+
+
+@app.get("/api/firmware", dependencies=READ, tags=["dashboard"])
 def firmware(db: Session = Depends(get_db)):
     catalog = db.scalars(select(FirmwareVersion).order_by(FirmwareVersion.device_type, FirmwareVersion.version)).all()
     return {"compliance": detection.firmware_compliance(db),
@@ -359,7 +430,7 @@ def firmware(db: Session = Depends(get_db)):
                          "notes": f.notes, "release_date": iso(f.release_date)} for f in catalog]}
 
 
-@app.get("/api/auth", tags=["dashboard"])
+@app.get("/api/auth", dependencies=READ, tags=["dashboard"])
 def auth_overview(db: Session = Depends(get_db)):
     rows = db.scalars(select(AuthStatus).order_by(AuthStatus.device_id)).all()
     events = db.scalars(select(AuthEvent).where(AuthEvent.success.is_(False))
@@ -384,7 +455,7 @@ def _run_dict(r: AgentRun) -> dict:
             "report": report, "error": r.error[:2000]}
 
 
-@app.get("/api/agents/runs", tags=["agents"])
+@app.get("/api/agents/runs", dependencies=READ, tags=["agents"])
 def agent_runs(limit: int = Query(10, le=100), db: Session = Depends(get_db)):
     return [_run_dict(r) for r in db.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)).all()]
 

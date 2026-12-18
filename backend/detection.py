@@ -12,16 +12,17 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from typing import Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from . import config
 from .models import (
-    Alert, AuthEvent, AuthStatus, Device, FirmwareVersion, MaintenanceRecommendation,
+    AgentRun, Alert, AuthEvent, AuthStatus, Device, FirmwareVersion, MaintenanceRecommendation,
     SensorReading, utcnow,
 )
 
 SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
+PRIORITY_RANK = {"low": 0, "medium": 1, "high": 2, "urgent": 3}
 # Nominal supply rail per device class (electronics): sensors run on 3.3 V,
 # motor monitors on a 24 V DC industrial bus, power monitors on 230 V AC mains.
 NOMINAL_SUPPLY_V = {"env_sensor": 3.3, "cold_chain": 3.3, "motor_monitor": 24.0, "power_monitor": 230.0}
@@ -66,12 +67,15 @@ def recommend_maintenance(db: Session, *, device_id: str, priority: str, action:
                           source: str = "rule-engine") -> MaintenanceRecommendation | None:
     existing = db.scalar(select(MaintenanceRecommendation).where(
         MaintenanceRecommendation.device_id == device_id, MaintenanceRecommendation.action == action,
-        MaintenanceRecommendation.status == "pending"))
+        MaintenanceRecommendation.status.in_(("pending", "scheduled"))))
     if existing:
+        if PRIORITY_RANK.get(priority, 0) > PRIORITY_RANK.get(existing.priority, 0):  # condition got worse
+            existing.priority, existing.reason = priority, reason
         return None
     rec = MaintenanceRecommendation(device_id=device_id, priority=priority, action=action,
                                     reason=reason, source=source)
     db.add(rec)
+    db.flush()
     return rec
 
 
@@ -296,6 +300,26 @@ def refresh_device_states(db: Session) -> list[str]:
     return went_offline
 
 
+def resolve_stale_alerts(db: Session) -> int:
+    """Close warnings that stopped recurring, so old noise does not bury current problems."""
+    if config.ALERT_AUTO_RESOLVE_HOURS <= 0:
+        return 0
+    return db.execute(update(Alert).where(
+        Alert.status == "open", Alert.severity != "critical", Alert.category.not_in(("security", "firmware")),
+        Alert.updated_at < utcnow() - timedelta(hours=config.ALERT_AUTO_RESOLVE_HOURS),
+    ).values(status="resolved").execution_options(synchronize_session=False)).rowcount
+
+
+def purge_old_data(db: Session) -> int:
+    """Data retention: delete old readings, auth events and agent runs (alerts are kept)."""
+    if config.DATA_RETENTION_DAYS <= 0:
+        return 0
+    cutoff = utcnow() - timedelta(days=config.DATA_RETENTION_DAYS)
+    return sum(db.execute(delete(model).where(column < cutoff)).rowcount for model, column in (
+        (SensorReading, SensorReading.recorded_at), (AuthEvent, AuthEvent.timestamp),
+        (AgentRun, AgentRun.started_at)))
+
+
 # --------------------------------------------------------------------------- reports for agents
 def _since(minutes: int):
     return utcnow() - timedelta(minutes=minutes)
@@ -439,7 +463,7 @@ def maintenance_forecast(db: Session) -> dict:
             item["vibration_trend_per_hour"] = round(vib, 3)
         pending = db.scalars(select(MaintenanceRecommendation).where(
             MaintenanceRecommendation.device_id == d.device_id,
-            MaintenanceRecommendation.status == "pending")).all()
+            MaintenanceRecommendation.status.in_(("pending", "scheduled")))).all()
         item["pending_recommendations"] = [p.action for p in pending]
         out.append(item)
     return {"devices": out}

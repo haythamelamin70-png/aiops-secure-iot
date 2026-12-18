@@ -6,6 +6,8 @@ import logging
 import threading
 import traceback
 
+from sqlalchemy import select
+
 from .. import config
 from ..database import session_scope
 from ..models import AgentRun, utcnow
@@ -37,6 +39,16 @@ def resolve_mode() -> tuple[str, str]:
     return "rules", f"rule-based fallback ({why})"
 
 
+def close_interrupted_runs() -> int:
+    """Called at startup: a run still marked "running" was cut off by a restart."""
+    with session_scope() as db:
+        runs = db.scalars(select(AgentRun).where(AgentRun.status == "running")).all()
+        for run in runs:
+            run.status, run.finished_at = "failed", utcnow()
+            run.error = "Interrupted by a backend restart."
+        return len(runs)
+
+
 def run_agents(trigger: str = "manual") -> int | None:
     """Run one agent cycle. Returns the AgentRun id, or None if a run is already in progress."""
     if not _lock.acquire(blocking=False):
@@ -61,9 +73,13 @@ def run_agents(trigger: str = "manual") -> int | None:
                 # with a fresh action budget
                 events = guardrails.end_run()
                 guardrails.start_run()
-                report = _validated(run_rule_crew())
-                report["note"] = "CrewAI run failed; rule-based fallback report shown."
-                status, mode = "completed", "rules"
+                try:
+                    report = _validated(run_rule_crew())
+                    report["note"] = "CrewAI run failed; rule-based fallback report shown."
+                    status, mode = "completed", "rules"
+                except Exception as fallback_exc:  # record it instead of leaving the run "running"
+                    log.exception("Rule-based fallback failed")
+                    error += f"\nFallback also failed: {fallback_exc}"
         finally:
             events += guardrails.end_run()
         report["guardrail_events"] = events

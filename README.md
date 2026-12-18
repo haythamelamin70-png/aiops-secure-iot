@@ -153,7 +153,8 @@ python simulator/sensor_simulator.py --url http://localhost:8000 --admin-token c
 ```
 
 Then enter the admin token in the dashboard header and click **Run AI agents** (agents also run every
-`AGENT_INTERVAL_SECONDS` automatically).
+`AGENT_INTERVAL_SECONDS` automatically; CrewAI cycles call a paid LLM, so they never run more often than
+`CREW_INTERVAL_SECONDS`, 15 minutes by default).
 
 To start again from an empty database: `python -m backend.seed --reset`.
 
@@ -195,6 +196,13 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
 * **Brute force**: ≥5 failures in 5 minutes raises a critical alert; 5 consecutive failures locks the device for 10 minutes.
 * **Content checks**: physically impossible values (spoofing), flat-lined data, physical tamper switch, unapproved firmware
   and firmware downgrades. Suspicious devices are **quarantined** (flagged untrusted).
+* **Release**: after a review, an operator releases a quarantined device (dashboard button or
+  `POST /api/v1/devices/{id}/release`). Older evidence stops counting; new evidence quarantines it again.
+* **Dashboard access**: reads are open by default for local use. Set `REQUIRE_AUTH_FOR_READS=true` when the dashboard is
+  reachable from the internet; the dashboard then needs the admin token to show anything.
+* **Retention**: `DATA_RETENTION_DAYS` deletes old readings, auth events and agent runs (default 0 = keep everything).
+* **Alert hygiene**: non-security warnings that have not recurred for `ALERT_AUTO_RESOLVE_HOURS` (24) close themselves;
+  critical, security and firmware alerts always wait for a person.
 * Agents can raise alerts, record recommendations and quarantine, but **cannot revoke credentials**;
   revocation (`POST /api/v1/devices/{id}/revoke`) stays a human decision.
 * Production notes: serve over TLS, keep signing secrets in a KMS/HSM or encrypted column, and change `ADMIN_TOKEN`.
@@ -227,8 +235,8 @@ in `agent_runs.error`.
 | Guardrail | What it does |
 |---|---|
 | Prompt-injection filter | Tool output that reaches the LLM (it contains device-controlled strings such as device ids and firmware versions) is stripped of control characters and instruction-like text, length-capped and fenced as `<tool_data>`. Every agent's backstory includes safety rules: treat tool data as untrusted, never invent device ids, never claim unconfirmed actions. |
-| Action budget | Per run at most `AGENT_MAX_ALERTS` alerts, `AGENT_MAX_RECOMMENDATIONS` recommendations and `AGENT_MAX_QUARANTINES` quarantines; the excess is rejected. |
-| Evidence-gated quarantine | An agent can quarantine a device only if the database holds evidence: signature, replay or impersonation failures, or a critical tamper/firmware/spoofing alert raised by the gateway or rule engine in the last 2 h (not by an agent). The evidence is written into the alert. |
+| Action budget | Per run (shared by all agents, whichever thread they run in) at most `AGENT_MAX_ALERTS` alerts, `AGENT_MAX_RECOMMENDATIONS` recommendations and `AGENT_MAX_QUARANTINES` quarantines; the excess is rejected. |
+| Evidence-gated quarantine | An agent can quarantine a device only if the database holds evidence: signature, replay or impersonation failures, or a critical tamper/firmware/spoofing alert raised by the gateway or rule engine in the last 2 h and since the last release (not by an agent). The evidence is written into the alert. |
 | Input validation | Severity, category and priority enums, known device ids only, text length caps. |
 | No destructive tools | Agents cannot revoke credentials or delete anything; that stays a human decision. |
 | Output schema | The final report must match a strict schema (risk enum, ≤15 actions, priority enums). CrewAI retries the task up to 2× with the validation errors (task guardrail); if it still fails, the rule-based crew produces the report. |
@@ -239,7 +247,7 @@ in `agent_runs.error`.
 a 16 KB request-size limit, admin brute-force lockout (10 bad tokens in 15 min), security headers (CSP, frame-deny,
 nosniff, no-store), finite and bounded telemetry values, a CORS allow-list, and `APP_ENV=production`, which refuses to
 start with a default or short `ADMIN_TOKEN` and hides `/docs`. The dashboard HTML-escapes every value it renders.
-Tests: `tests/test_guardrails.py`.
+Tests: `tests/test_guardrails.py`, `tests/test_operations.py`.
 
 ## Troubleshooting and setup links
 
@@ -286,8 +294,10 @@ Devices ENV-B02, CLD-C03 and PWR-E02 also start on firmware with known (fictiona
 | Method | Path | Auth |
 |---|---|---|
 | POST | `/api/v1/devices/register` | admin |
-| POST | `/api/v1/devices/{id}/revoke` | admin |
+| POST | `/api/v1/devices/{id}/revoke`, `/api/v1/devices/{id}/release` | admin |
 | POST | `/api/v1/telemetry` | device (API key + HMAC) |
 | GET | `/api/summary`, `/api/devices`, `/api/devices/{id}`, `/api/readings`, `/api/timeseries` | - |
 | GET | `/api/alerts`, `/api/recommendations`, `/api/firmware`, `/api/auth`, `/api/agents/runs` | - |
-| POST | `/api/alerts/{id}/ack|resolve|reopen`, `/api/agents/run` | admin |
+| POST | `/api/alerts/{id}/ack\|resolve\|reopen`, `/api/recommendations/{id}/schedule\|done\|reopen`, `/api/agents/run` | admin |
+
+`-` means open, unless `REQUIRE_AUTH_FOR_READS=true` (then admin). `/api/health` is always open.

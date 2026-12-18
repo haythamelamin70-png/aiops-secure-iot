@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import config
@@ -31,6 +32,11 @@ def hash_key(api_key: str) -> str:
 def sign(secret: str, timestamp: str, nonce: str, body: bytes) -> str:
     msg = f"{timestamp}.{nonce}.".encode() + body
     return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
+
+
+def _equal(a: str, b: str) -> bool:
+    """Constant-time comparison; bytes, because compare_digest raises on non-ASCII str."""
+    return hmac.compare_digest(a.encode(), b.encode())
 
 
 def issue_credentials(db: Session, device: Device) -> dict:
@@ -62,7 +68,7 @@ class AuthResult:
     security_alert: tuple[str, str, str] | None = None  # (severity, title, message)
 
 
-def _record(db: Session, device_id: str, ip: str, ok: bool, reason: str) -> None:
+def record_event(db: Session, device_id: str, ip: str, ok: bool, reason: str) -> None:
     db.add(AuthEvent(device_id=device_id[:64], source_ip=ip, success=ok, reason=reason))
 
 
@@ -72,7 +78,7 @@ def authenticate(db: Session, *, device_id: str, api_key: str, timestamp: str, n
     device = db.scalar(select(Device).where(Device.device_id == device_id)) if device_id else None
 
     if device is None or device.auth is None:
-        _record(db, device_id or "<missing>", source_ip, False, "unknown_device")
+        record_event(db, device_id or "<missing>", source_ip, False, "unknown_device")
         return AuthResult(False, "unknown_device", None, (
             "critical", "Rogue / unregistered device",
             f"Telemetry received from unregistered device id '{device_id}' (source {source_ip}). "
@@ -86,8 +92,8 @@ def authenticate(db: Session, *, device_id: str, api_key: str, timestamp: str, n
         auth.last_auth_at = now
         auth.last_auth_result = reason
         auth.last_source_ip = source_ip
-        if auth.auth_state not in ("revoked",):
-            auth.auth_state = "failed"
+        if auth.auth_state != "revoked":
+            auth.auth_state = "expired" if reason == "key_expired" else "failed"
         # Brute force / credential stuffing: many failures in a short window, even when the
         # genuine device keeps authenticating successfully in between.
         window_start = now - timedelta(minutes=5)
@@ -104,20 +110,19 @@ def authenticate(db: Session, *, device_id: str, api_key: str, timestamp: str, n
             severity, title = "critical", "Device locked after repeated auth failures"
             message += (f" Device locked for {config.LOCKOUT_MINUTES} min after "
                         f"{auth.consecutive_failures} consecutive failures (possible brute force).")
-        _record(db, device_id, source_ip, False, reason)
+        record_event(db, device_id, source_ip, False, reason)
         return AuthResult(False, reason, device, (severity, title, message))
 
     if auth.auth_state == "revoked":
         return fail("revoked", "critical", "Revoked device attempted to connect",
                     f"{device_id} has revoked credentials but is still transmitting from {source_ip}.")
     if auth.locked_until and auth.locked_until > now:
-        _record(db, device_id, source_ip, False, "locked")
+        record_event(db, device_id, source_ip, False, "locked")
         return AuthResult(False, "locked", device, None)
-    if not api_key or not hmac.compare_digest(hash_key(api_key), auth.api_key_hash):
+    if not api_key or not _equal(hash_key(api_key), auth.api_key_hash):
         return fail("invalid_api_key", "warning", "Invalid API key",
                     f"{device_id} presented an invalid API key from {source_ip}.")
     if auth.key_expires_at and auth.key_expires_at < now:
-        auth.auth_state = "expired"
         return fail("key_expired", "warning", "Expired device credentials",
                     f"{device_id} is using an expired key; rotate credentials.")
     try:
@@ -128,16 +133,27 @@ def authenticate(db: Session, *, device_id: str, api_key: str, timestamp: str, n
     if abs((now - ts).total_seconds()) > config.MAX_CLOCK_SKEW_SECONDS:
         return fail("clock_skew", "warning", "Stale or future-dated request (possible replay)",
                     f"{device_id} request timestamp is {(now - ts).total_seconds():.0f}s off server time.")
-    if not nonce or db.get(SeenNonce, nonce) is not None:
+    if not 8 <= len(nonce) <= 64:
+        return fail("bad_nonce", "warning", "Malformed request nonce",
+                    f"{device_id} sent a missing or malformed nonce (8-64 characters required).")
+
+    def replayed() -> AuthResult:
         return fail("replayed_nonce", "critical", "Replay attack detected",
                     f"{device_id} re-sent a previously used nonce from {source_ip}. Message replay blocked.")
+
+    if db.get(SeenNonce, nonce) is not None:
+        return replayed()
     expected = sign(auth.signing_secret, timestamp, nonce, body)
-    if not signature or not hmac.compare_digest(expected, signature):
+    if not signature or not _equal(expected, signature):
         return fail("bad_signature", "critical", "Message integrity failure (tampered payload)",
                     f"HMAC signature mismatch for {device_id}: payload modified in transit or forged.")
 
-    # Success
-    db.add(SeenNonce(nonce=nonce, device_id=device_id))
+    # Success. The primary key on the nonce decides when two copies arrive at the same moment.
+    try:
+        with db.begin_nested():
+            db.add(SeenNonce(nonce=nonce, device_id=device_id))
+    except IntegrityError:
+        return replayed()
     auth.auth_state = "authenticated"
     auth.last_auth_at = now
     auth.last_auth_result = "ok"
@@ -145,7 +161,7 @@ def authenticate(db: Session, *, device_id: str, api_key: str, timestamp: str, n
     auth.locked_until = None
     auth.last_nonce = nonce
     auth.last_source_ip = source_ip
-    _record(db, device_id, source_ip, True, "ok")
+    record_event(db, device_id, source_ip, True, "ok")
     return AuthResult(True, "ok", device)
 
 

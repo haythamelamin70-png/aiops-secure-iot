@@ -13,7 +13,7 @@ from reportlab.platypus import (PageBreak, Paragraph, Preformatted, SimpleDocTem
 OUT = Path(__file__).with_name("AIOps-Secure-IoT-Handoff.pdf")
 REPO = "https://github.com/haythamelamin70-png/aiops-secure-iot"
 IP = "144.21.56.22"
-DATE = "9 December 2026"
+DATE = "18 December 2026"
 
 INK, MUTED, RULE, ACCENT, SOFT = (colors.HexColor(c) for c in ("#1f2328", "#5b636e", "#d0d7de", "#0b5cad", "#f3f6f9"))
 
@@ -100,12 +100,12 @@ table([
      "End-to-end run: 999 signed messages, all 13 injected scenarios detected."],
     ["Agents (rule-based)", "Done, verified", "Runs in CI smoke test and locally; report validated against schema."],
     ["Agents (CrewAI + Claude)", "Built, not run live", "Needs ANTHROPIC_API_KEY. Crew builds with all guardrails."],
-    ["Guardrails", "Done, verified", "19 automated tests (API + agent guardrails)."],
+    ["Guardrails", "Done, verified", "33 automated tests (API, agent guardrails, operator workflow)."],
     ["Docker", "Done, verified", "Images build and the full stack passes the CI smoke test on PostgreSQL."],
     ["GitHub CI", "Done, green", "Lint (ruff, shellcheck), tests on SQLite and PostgreSQL, Docker smoke test."],
     ["OCI instance", "Created, running", f"aiops-iot-vm, Always Free E2.1.Micro, public IP {IP}."],
-    ["App on OCI", "Building at handoff", "First boot builds the images on the 1 GB VM (about 20-30 min). "
-                                         "Check http://" + IP + "/api/health."],
+    ["App on OCI", "Running", "Healthy on 18 December with demo traffic (about 1.6 million readings). "
+                                "Redeploy to pick up later commits: sudo /opt/aiops/deploy.sh."],
     ["Continuous deployment", "Ready, not enabled", "Needs two GitHub secrets and two variables (section 6)."],
 ], [44, 30, 100])
 
@@ -130,7 +130,7 @@ table([
                                                     "security headers/CSP, production config checks."],
     ["Agents", "backend/agents/", "crew.py (CrewAI), rule_agents.py (fallback), tools.py, guardrails.py, runner.py."],
     ["Database", "database/schema.sql", "devices, sensor_readings, firmware_versions, authentication_status, "
-                                        "alerts, maintenance_recommendations, agent_runs, guardrail_events ..."],
+                                        "alerts, maintenance_recommendations, agent_runs, auth_events, seen_nonces."],
     ["Simulator", "simulator/", "sensor_simulator.py, Colab notebook colab_sensor_simulator.ipynb."],
     ["Dashboard", "dashboard/index.html", "Health, readings, device status, security alerts, anomalies, maintenance."],
     ["Containers", "Dockerfile, docker-compose.yml", "Non-root multi-stage images; local stack with PostgreSQL."],
@@ -205,7 +205,7 @@ table([
 # ------------------------------------------------------------------ 6. CI/CD
 h1("6. GitHub CI/CD")
 p("<b>CI</b> (<font face='Courier'>.github/workflows/ci.yml</font>) runs on every push and pull request: ruff, "
-  "shellcheck, 19 tests on SQLite and on PostgreSQL 16, then builds both images and smoke-tests the full stack "
+  "shellcheck, 33 tests on SQLite and on PostgreSQL 16, then builds both images and smoke-tests the full stack "
   "with the simulator and a rule-based agent run.")
 p("<b>CD</b> (<font face='Courier'>.github/workflows/deploy-oci.yml</font>) is installed but skipped until enabled. "
   "For this VM use build mode, which needs no container registry. In the repository's Settings &gt; Secrets and "
@@ -229,7 +229,7 @@ bullets([
     "CSP and security headers, CORS allow-list, docs hidden and weak admin tokens refused when APP_ENV=production.",
     "<b>Agents:</b> tool output sanitised against prompt injection and wrapped as untrusted data; per-run budgets "
     "(15 alerts, 20 recommendations, 3 quarantines); quarantine only with recorded evidence (bad signatures, "
-    "replays, tampered firmware); agents can never revoke credentials; final report validated against a schema "
+    "replays, impersonation, tampered firmware) and released only by a person; agents can never revoke credentials; final report validated against a schema "
     "with retries; time, request-rate and LLM-timeout limits; every allowed or blocked action written to "
     "guardrail_events.",
 ])
@@ -238,8 +238,8 @@ bullets([
 h1("8. Open items and next steps")
 table([
     ["#", "Item", "Owner", "Notes"],
-    ["1", f"Confirm the OCI build finished: http://{IP} loads", "You", "If not healthy after ~40 min, "
-     "check the bootstrap log; the 1 GB VM may need a redeploy (sudo /opt/aiops/deploy.sh)."],
+    ["1", "Decide who may read the dashboard", "You", "Set REQUIRE_AUTH_FOR_READS=true in /opt/aiops/.env to require "
+     "the admin token for reads; set DATA_RETENTION_DAYS to limit database growth."],
     ["2", "Add ANTHROPIC_API_KEY and test CrewAI live", "You", "Dashboard should show Mode: crewai."],
     ["3", "Enable continuous deployment", "You", "Secrets and variables in section 6."],
     ["4", "Move to the free Arm VM when capacity allows", "Optional", "Better performance; command in section 3."],

@@ -16,20 +16,24 @@ from __future__ import annotations
 
 import json
 import re
-import threading
 from dataclasses import dataclass, field
 from datetime import timedelta
+from threading import RLock
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .. import config
 from ..database import session_scope
 from ..models import Alert, AuthEvent, Device, utcnow
 
 # --------------------------------------------------------------------------- run budget
-_local = threading.local()
+# One budget for the whole process: runner.run_agents() allows a single run at a time, and CrewAI
+# executes each agent (and its tools) in worker threads, so thread-local state would give every
+# agent its own fresh budget and lose its audit events.
+_budget: RunBudget | None = None
+_budget_lock = RLock()
 
 
 @dataclass
@@ -44,34 +48,36 @@ class RunBudget:
 
 
 def start_run() -> RunBudget:
-    _local.budget = RunBudget()
-    return _local.budget
+    global _budget
+    with _budget_lock:
+        _budget = RunBudget()
+        return _budget
 
 
 def current() -> RunBudget:
-    budget = getattr(_local, "budget", None)
-    if budget is None:  # tool called outside a run (tests, manual use): fresh budget
-        budget = start_run()
-    return budget
+    with _budget_lock:
+        # no budget: tool called outside a run (tests, manual use)
+        return _budget if _budget is not None else start_run()
 
 
 def end_run() -> list[dict]:
-    budget = getattr(_local, "budget", None)
-    _local.budget = None
-    return budget.events if budget else []
+    global _budget
+    with _budget_lock:
+        budget, _budget = _budget, None
+        return budget.events if budget else []
 
 
 def consume(kind: Literal["alerts", "recommendations", "quarantines"], detail: str) -> str | None:
     """Spend one unit of the budget. Returns a rejection message, or None when allowed."""
-    b = current()
-    left = getattr(b, kind)
-    if left <= 0:
-        msg = f"Rejected by guardrail: {kind} budget for this run is exhausted."
-        b.record(kind, False, f"budget exhausted: {detail}")
-        return msg
-    setattr(b, kind, left - 1)
-    b.record(kind, True, detail)
-    return None
+    with _budget_lock:  # agents may call tools in parallel
+        b = current()
+        left = getattr(b, kind)
+        if left <= 0:
+            b.record(kind, False, f"budget exhausted: {detail}")
+            return f"Rejected by guardrail: {kind} budget for this run is exhausted."
+        setattr(b, kind, left - 1)
+        b.record(kind, True, detail)
+        return None
 
 
 def reject(kind: str, detail: str) -> str:
@@ -114,16 +120,22 @@ SAFETY_PREAMBLE = (
 )
 
 # --------------------------------------------------------------------------- action guardrails
+QUARANTINE_RELEASED = "quarantine_released"  # auth_events reason written by the release endpoint
 QUARANTINE_EVIDENCE_REASONS = {"bad_signature", "replayed_nonce", "identity_mismatch"}
 QUARANTINE_EVIDENCE_TITLES = ("tamper", "unapproved firmware", "downgrade", "integrity", "spoof", "impossible")
 
 
 def quarantine_evidence(device_id: str) -> str | None:
-    """Return a description of the evidence that justifies quarantining a device, or None."""
+    """Return a description of the evidence that justifies quarantining a device, or None.
+    Evidence from before a human released the device no longer counts."""
     since = utcnow() - timedelta(minutes=120)
     with session_scope() as db:
         if not db.scalar(select(Device.id).where(Device.device_id == device_id)):
             return None
+        released = db.scalar(select(func.max(AuthEvent.timestamp)).where(
+            AuthEvent.device_id == device_id, AuthEvent.reason == QUARANTINE_RELEASED))
+        if released:
+            since = max(since, released)
         fails = db.scalars(select(AuthEvent.reason).where(
             AuthEvent.device_id == device_id, AuthEvent.success.is_(False),
             AuthEvent.timestamp >= since)).all()
@@ -154,8 +166,8 @@ class ReportAction(BaseModel):
 
     @field_validator("device_id", "action", "owner", mode="before")
     @classmethod
-    def _clean(cls, v):
-        return clean_text(v, 300)
+    def _clean(cls, v, info):
+        return clean_text(v, {"device_id": 200, "owner": 60}.get(info.field_name, 300))
 
 
 class IncidentReport(BaseModel):

@@ -57,7 +57,7 @@ class SlidingWindowLimiter:
                 return max(0.1, q[0] + window - now)
             q.append(now)
             if len(self._hits) > 50_000:  # bound memory under a flood of spoofed keys
-                for k in [k for k, v in self._hits.items() if not v][:10_000]:
+                for k in [k for k, v in self._hits.items() if not v or v[-1] <= now - window]:
                     del self._hits[k]
             return 0.0
 

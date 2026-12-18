@@ -109,9 +109,10 @@ print(f"precision {tp / max(tp + fp, 1):.2f}  recall {tp / max(tp + fn, 1):.2f} 
 display(log[log._truth_flag].groupby("_truth_type")._detected.mean().rename("detection_rate").to_frame())
 """),
     code("""
-summary = requests.get(f"{BASE_URL}/api/summary", timeout=15).json()
+ADMIN = {"X-Admin-Token": ADMIN_TOKEN}
+summary = requests.get(f"{BASE_URL}/api/summary", headers=ADMIN, timeout=15).json()
 print({k: summary[k] for k in ("avg_health", "open_alerts", "failed_auth_1h", "anomaly_rate_15m", "agent_mode")})
-alerts = pd.DataFrame(requests.get(f"{BASE_URL}/api/alerts?status=open", timeout=15).json())
+alerts = pd.DataFrame(requests.get(f"{BASE_URL}/api/alerts?status=open", headers=ADMIN, timeout=15).json())
 display(alerts[["severity", "device_id", "category", "title", "occurrences"]])
 """),
     md("## 6. Ask the CrewAI agents for an incident report"),

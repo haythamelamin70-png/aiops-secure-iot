@@ -16,6 +16,13 @@ from collections import defaultdict
 from . import tools
 
 SRC = "rule-agent"
+MAX_FINDINGS = 25       # per section; the report schema allows 30
+MAX_ROGUES_LISTED = 5   # device ids are attacker-chosen, so a flood must not crowd out real findings
+
+
+def _cap(findings: list[str]) -> list[str]:
+    extra = len(findings) - MAX_FINDINGS
+    return findings if extra <= 0 else findings[:MAX_FINDINGS] + [f"... and {extra} more."]
 
 
 class DeviceHealthAgent:
@@ -90,7 +97,11 @@ class CybersecurityAgent:
         sec = json.loads(tools.get_security_report(60))
         fw = json.loads(tools.get_firmware_compliance())
         findings, actions = [], []
-        for rogue in sec["rogue_device_ids"]:
+        rogues = sec["rogue_device_ids"]
+        if len(rogues) > MAX_ROGUES_LISTED:
+            findings.append(f"{len(rogues)} different unregistered device ids attempted to connect "
+                            "(device-id enumeration or flooding).")
+        for rogue in rogues[:MAX_ROGUES_LISTED]:
             findings.append(f"Rogue device id '{rogue}' attempted to connect from "
                             f"{', '.join(sec['source_ips'].get(rogue, []))}.")
             actions.append({"priority": "urgent", "device_id": rogue,
@@ -99,9 +110,9 @@ class CybersecurityAgent:
             if dev in sec["rogue_device_ids"]:
                 continue
             n = sum(reasons.values())
-            if reasons.get("bad_signature") or reasons.get("replayed_nonce"):
+            if any(reasons.get(k) for k in ("bad_signature", "replayed_nonce", "identity_mismatch")):
                 findings.append(f"{dev}: integrity attacks detected ({reasons}).")
-                tools.quarantine_device(dev, f"Signature/replay failures in last hour: {reasons}", SRC)
+                tools.quarantine_device(dev, f"Integrity failures in last hour: {reasons}", SRC)
                 actions.append({"priority": "urgent", "device_id": dev,
                                 "action": "Rotate credentials and inspect network path (MITM?)", "owner": "Security"})
             elif n >= 3:
@@ -184,10 +195,10 @@ class IncidentCommanderAgent:
                    f"Overall risk: {risk.upper()}.")
         return {
             "risk_level": risk, "summary": summary,
-            "health_findings": reports["health"]["findings"],
-            "anomaly_findings": reports["anomaly"]["findings"],
-            "security_findings": reports["security"]["findings"],
-            "maintenance_findings": reports["maintenance"]["findings"],
+            "health_findings": _cap(reports["health"]["findings"]),
+            "anomaly_findings": _cap(reports["anomaly"]["findings"]),
+            "security_findings": _cap(reports["security"]["findings"]),
+            "maintenance_findings": _cap(reports["maintenance"]["findings"]),
             "actions": unique[:15],
         }
 
