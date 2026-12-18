@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Create the network and the VM for the AIOps IoT stack from OCI Cloud Shell (OCI CLI is
-# pre-authenticated there). Safe to re-run: existing resources with the same names are reused.
+# pre-authenticated there). Safe to re-run: existing resources with the same names are reused, and
+# firewall or route rules that were already set up (for example SSH limited to your address) are kept.
 #
 #   curl -fsSL https://raw.githubusercontent.com/haythamelamin70-png/aiops-secure-iot/main/deploy/oci-cloudshell-create.sh \
 #     | bash -s -- 'ssh-ed25519 AAAA... comment'
@@ -46,11 +47,15 @@ fi
 RT="$(oci network vcn get --vcn-id "$VCN" --query 'data."default-route-table-id"' --raw-output)"
 SL="$(oci network vcn get --vcn-id "$VCN" --query 'data."default-security-list-id"' --raw-output)"
 
-log "Routing 0.0.0.0/0 through the internet gateway"
-oci network route-table update --rt-id "$RT" --force --wait-for-state AVAILABLE >/dev/null \
-  --route-rules "[{\"destination\":\"0.0.0.0/0\",\"destinationType\":\"CIDR_BLOCK\",\"networkEntityId\":\"${IGW}\"}]"
+ROUTES="$(oci network route-table get --rt-id "$RT" --query 'data."route-rules"')"
+if [[ "$ROUTES" == *'"0.0.0.0/0"'* ]]; then
+  log "Keeping the existing internet route"
+else
+  log "Routing 0.0.0.0/0 through the internet gateway"
+  oci network route-table update --rt-id "$RT" --force --wait-for-state AVAILABLE >/dev/null \
+    --route-rules "[{\"destination\":\"0.0.0.0/0\",\"destinationType\":\"CIDR_BLOCK\",\"networkEntityId\":\"${IGW}\"}]"
+fi
 
-log "Security list: allow TCP 22, 80, 443 inbound"
 cat > "$WORK/ingress.json" <<'EOF'
 [
   {"source": "0.0.0.0/0", "protocol": "6", "isStateless": false, "description": "SSH",
@@ -63,9 +68,16 @@ cat > "$WORK/ingress.json" <<'EOF'
    "icmpOptions": {"type": 3, "code": 4}}
 ]
 EOF
-oci network security-list update --security-list-id "$SL" --force --wait-for-state AVAILABLE >/dev/null \
-  --ingress-security-rules "file://$WORK/ingress.json" \
-  --egress-security-rules '[{"destination":"0.0.0.0/0","protocol":"all","isStateless":false}]'
+# A new OCI security list only opens SSH, so a rule for port 80 means it was set up before.
+RULES="$(oci network security-list get --security-list-id "$SL" --query 'data."ingress-security-rules"')"
+if grep -Eq '"min": *80([^0-9]|$)' <<<"$RULES"; then
+  log "Keeping the existing security list rules"
+else
+  log "Security list: allow TCP 22, 80, 443 inbound"
+  oci network security-list update --security-list-id "$SL" --force --wait-for-state AVAILABLE >/dev/null \
+    --ingress-security-rules "file://$WORK/ingress.json" \
+    --egress-security-rules '[{"destination":"0.0.0.0/0","protocol":"all","isStateless":false}]'
+fi
 
 SUBNET="$(first network subnet list -c "$C" --vcn-id "$VCN" --display-name "${NAME}-public-subnet" --query 'data[0].id')"
 if [[ -z "$SUBNET" ]]; then
@@ -75,7 +87,15 @@ if [[ -z "$SUBNET" ]]; then
 fi
 
 # ------------------------------------------------------------------ instance
-INSTANCE="$(first compute instance list -c "$C" --display-name "${NAME}-vm" --lifecycle-state RUNNING --query 'data[0].id')"
+INSTANCE=""
+for STATE in RUNNING STARTING PROVISIONING STOPPING STOPPED; do
+  INSTANCE="$(first compute instance list -c "$C" --display-name "${NAME}-vm" --lifecycle-state "$STATE" --query 'data[0].id')"
+  [[ -n "$INSTANCE" ]] && break
+done
+if [[ -n "$INSTANCE" && "$STATE" == STOP* ]]; then
+  echo "${NAME}-vm already exists but is ${STATE}. Start it in the OCI console instead of creating a second VM." >&2
+  exit 1
+fi
 if [[ -z "$INSTANCE" ]]; then
   IMAGE="$(oci compute image list -c "$C" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" \
           --shape "$SHAPE" --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)"

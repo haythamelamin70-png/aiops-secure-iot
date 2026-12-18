@@ -58,7 +58,7 @@ git push main ─► GitHub Actions ─► build amd64/arm64 ─► OCIR ─► 
 | `docker-compose.yml` | Local stack: PostgreSQL + backend + simulator |
 | `deploy/` | Production compose file, Caddy reverse proxy, `deploy.sh` used on the OCI VM |
 | `infra/terraform/` | OCI infrastructure: VCN, subnet, firewall, OCIR repositories, VM with cloud-init |
-| `.github/workflows/` | `ci.yml` (tests + Docker smoke test), `deploy-oci.yml` (push to OCIR, deploy to VM) |
+| `.github/workflows/` | `ci.yml` (tests, Docker smoke test, rehearsal of the production deployment), `deploy-oci.yml` (after CI: push to OCIR, deploy to VM) |
 
 ## Run with Docker (recommended)
 
@@ -104,10 +104,12 @@ GitHub setup (Settings → Secrets and variables → Actions):
 | Secret | `OCI_VM_SSH_KEY` | contents of the private key `aiops_deploy` |
 | Variable | `OCI_DEPLOY_ENABLED` | `true` |
 
-Every push to `main` then runs CI, builds `linux/amd64` + `linux/arm64` images tagged with the commit SHA,
+Every push to `main` then runs CI and, only if CI passes, builds `linux/amd64` + `linux/arm64` images tagged with the commit SHA,
 pushes them to OCIR, copies `deploy/` to the VM and runs `deploy.sh <sha>`, which pulls, restarts and waits
 for `/api/health`. The first boot of the VM happens before any image exists, so run the **Deploy to OCI**
 workflow once (Actions → Deploy to OCI → Run workflow) after setting the secrets.
+Optional secret `OCI_VM_HOST_KEY`: the VM's public host key (`cat /etc/ssh/ssh_host_ed25519_key.pub`, first two words),
+so the workflow only ever connects to your VM.
 For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a certificate automatically).
 
 ### Alternative: create the VM in the OCI console (no Terraform, no registry)
@@ -123,12 +125,12 @@ For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a ce
    Progress: `sudo tail -f /var/log/aiops-bootstrap.log`.
 5. Optional CrewAI + Claude: add `ANTHROPIC_API_KEY=` in `/opt/aiops/.env` (with `sudo`), then `sudo /opt/aiops/deploy.sh`.
 6. Continuous deployment: add secrets `OCI_VM_HOST` and `OCI_VM_SSH_KEY` and variables `OCI_DEPLOY_ENABLED=true`,
-   `OCI_DEPLOY_MODE=build`. Each push to `main` then checks out that commit on the VM, rebuilds and restarts.
+   `OCI_DEPLOY_MODE=build`. Each push to `main` that passes CI then checks out that commit on the VM, rebuilds and restarts.
 
 ## Run without Docker (Windows / PowerShell)
 
 ```powershell
-pip install -r requirements.txt
+pip install -r requirements.lock
 ```
 
 ```powershell
@@ -193,15 +195,21 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
   `X-Signature = HMAC-SHA256(secret, "{timestamp}.{nonce}.{body}")`. The gateway rejects unknown devices (rogue),
   revoked/locked devices, bad keys, expired keys, clock skew > 5 min, reused nonces (replay) and signature mismatches
   (tampered payloads), and rejects data submitted for a different device id (impersonation).
-* **Brute force**: ≥5 failures in 5 minutes raises a critical alert; 5 consecutive failures locks the device for 10 minutes.
+* **Brute force**: ≥5 failures in 5 minutes raises a critical alert; 5 failures from one address
+  block that address for that device for up to 10 minutes. The genuine device, at its own address, keeps working.
 * **Content checks**: physically impossible values (spoofing), flat-lined data, physical tamper switch, unapproved firmware
   and firmware downgrades. Suspicious devices are **quarantined** (flagged untrusted).
+* **Revoke / reinstate**: a revoked device stays blocked, also when something registers it again. Only a registration
+  with `"reinstate": true` gives it new credentials. Both decisions are written to `auth_events`.
+* **Client addresses**: `X-Forwarded-For` is trusted only behind the production proxy (`FORWARDED_ALLOW_IPS`), so a
+  client cannot fake its address to avoid the rate limits.
 * **Release**: after a review, an operator releases a quarantined device (dashboard button or
   `POST /api/v1/devices/{id}/release`). Older evidence stops counting; new evidence quarantines it again.
 * **Dashboard access**: reads are open by default for local use. Set `REQUIRE_AUTH_FOR_READS=true` when the dashboard is
   reachable from the internet; the dashboard then needs the admin token to show anything.
 * **Retention**: `DATA_RETENTION_DAYS` deletes old readings, auth events and agent runs (default 0 = keep everything).
-* **Alert hygiene**: non-security warnings that have not recurred for `ALERT_AUTO_RESOLVE_HOURS` (24) close themselves;
+* **Alert hygiene**: an open alert counts its repeats instead of being created again; "Device offline" closes when the
+  device returns; after 10 unregistered device ids the rest share one alert. Non-security warnings that have not recurred for `ALERT_AUTO_RESOLVE_HOURS` (24) close themselves;
   critical, security and firmware alerts always wait for a person.
 * Agents can raise alerts, record recommendations and quarantine, but **cannot revoke credentials**;
   revocation (`POST /api/v1/devices/{id}/revoke`) stays a human decision.
@@ -247,7 +255,8 @@ in `agent_runs.error`.
 a 16 KB request-size limit, admin brute-force lockout (10 bad tokens in 15 min), security headers (CSP, frame-deny,
 nosniff, no-store), finite and bounded telemetry values, a CORS allow-list, and `APP_ENV=production`, which refuses to
 start with a default or short `ADMIN_TOKEN` and hides `/docs`. The dashboard HTML-escapes every value it renders.
-Tests: `tests/test_guardrails.py`, `tests/test_operations.py`.
+Tests: `tests/test_guardrails.py`, `tests/test_operations.py`, `tests/test_repairs.py`, and `tests/test_crewai.py`, which
+runs the real five-agent crew against a local stand-in for the Claude API (no key or cost).
 
 ## Troubleshooting and setup links
 

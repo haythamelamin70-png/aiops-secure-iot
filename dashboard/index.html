@@ -166,7 +166,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
   <div class="row r-2e">
     <section class="card">
       <h2>Devices</h2>
-      <p class="hint">Release trusts a quarantined device again; Revoke blocks its credentials until it is re-registered. <span class="err" id="device-err"></span></p>
+      <p class="hint">Release trusts a quarantined device again; Revoke blocks its credentials until an administrator reinstates it. <span class="err" id="device-err"></span></p>
       <div class="scroll"><table id="devices-table"></table></div>
     </section>
     <section class="card">
@@ -394,7 +394,7 @@ function renderDevices() {
         <td style="white-space:nowrap">${d.status === "quarantined" ? `<button class="small" data-a="release" data-id="${esc(d.device_id)}">Release</button> ` : ""}${
           ["unprovisioned", "revoked"].includes(d.auth_state) ? "" : `<button class="small" data-a="revoke" data-id="${esc(d.device_id)}">Revoke</button>`}</td></tr>`; }).join("");
   wireActions("devices-table", "device-err", b => `/api/v1/devices/${encodeURIComponent(b.dataset.id)}/${b.dataset.a}`,
-    b => b.dataset.a !== "revoke" || confirm(`Revoke the credentials of ${b.dataset.id}? It cannot send data until it is registered again.`));
+    b => b.dataset.a !== "revoke" || confirm(`Revoke the credentials of ${b.dataset.id}? It cannot send data until an administrator reinstates it.`));
 }
 
 async function renderAuth() {

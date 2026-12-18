@@ -12,7 +12,7 @@ terraform {
   }
 }
 
-# Auth: API signing key (~/.oci/config profile) - see infra/README.md.
+# Auth: API signing key (~/.oci/config profile) - see "Deploy to Oracle Cloud (OCI)" in README.md.
 provider "oci" {
   region              = var.region
   config_file_profile = var.oci_profile

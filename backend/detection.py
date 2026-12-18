@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from typing import Iterable
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from . import config
@@ -27,6 +27,9 @@ PRIORITY_RANK = {"low": 0, "medium": 1, "high": 2, "urgent": 3}
 # motor monitors on a 24 V DC industrial bus, power monitors on 230 V AC mains.
 NOMINAL_SUPPLY_V = {"env_sensor": 3.3, "cold_chain": 3.3, "motor_monitor": 24.0, "power_monitor": 230.0}
 SUPPLY_TOLERANCE = 0.10
+OFFLINE_TITLE = "Device offline"
+MAX_ROGUE_ALERTS = 10    # separate open alerts for unregistered device ids
+MAX_ROGUES_REPORTED = 20  # unregistered device ids listed in the agents' security report
 STAT_METRICS = ("temperature_c", "humidity_pct", "vibration_mm_s", "supply_voltage_v", "current_a")
 
 
@@ -41,12 +44,15 @@ def parse_version(v: str | None) -> tuple:
 def raise_alert(db: Session, *, device_id: str | None, severity: str, category: str, title: str,
                 message: str, source: str = "rule-engine", recommended_action: str = "",
                 dedupe_minutes: int = 15) -> Alert:
-    """Create an alert, or bump an identical open one (alert de-duplication / noise reduction)."""
+    """Create an alert, or bump an identical open one (alert de-duplication / noise reduction).
+    An open alert collects every repeat. One that a person acknowledged only collects repeats for
+    dedupe_minutes: if the problem comes back later, it must be seen again as a new alert."""
     since = utcnow() - timedelta(minutes=dedupe_minutes)
     existing = db.scalar(
         select(Alert).where(Alert.device_id == device_id, Alert.category == category,
-                            Alert.title == title, Alert.status != "resolved",
-                            Alert.updated_at >= since).order_by(Alert.id.desc()).limit(1))
+                            Alert.title == title,
+                            or_(Alert.status == "open",
+                                and_(Alert.status == "acknowledged", Alert.updated_at >= since))).order_by(Alert.id.desc()).limit(1))
     if existing:
         existing.occurrences += 1
         existing.updated_at = utcnow()
@@ -61,6 +67,18 @@ def raise_alert(db: Session, *, device_id: str | None, severity: str, category: 
     db.add(alert)
     db.flush()
     return alert
+
+
+def raise_rogue_alert(db: Session, *, device_id: str, severity: str, title: str, message: str,
+                      source: str, recommended_action: str) -> Alert:
+    """Alert for an unregistered device id. The sender chooses the id, so after MAX_ROGUE_ALERTS
+    different ids the rest share one fleet-wide alert instead of burying every other problem."""
+    open_rogue = (Alert.title == title, Alert.status == "open")
+    known = db.scalar(select(Alert.id).where(Alert.device_id == device_id, *open_rogue).limit(1))
+    if not known and (db.scalar(select(func.count()).select_from(Alert).where(*open_rogue)) or 0) >= MAX_ROGUE_ALERTS:
+        device_id, title = None, "Flood of unregistered device ids"
+    return raise_alert(db, device_id=device_id, severity=severity, category="security", title=title,
+                       message=message, source=source, recommended_action=recommended_action)
 
 
 def recommend_maintenance(db: Session, *, device_id: str, priority: str, action: str, reason: str,
@@ -284,20 +302,33 @@ def compute_health(db: Session, device: Device) -> float:
 
 
 def refresh_device_states(db: Session) -> list[str]:
-    """Mark silent devices offline, refresh health scores. Returns ids that just went offline."""
+    """Mark silent devices offline, refresh health scores. Returns ids that just went offline.
+    A quarantined device keeps that status (it is still untrusted) but its silence is reported too."""
     now = utcnow()
     went_offline = []
     for d in db.scalars(select(Device)).all():
-        if d.last_seen and (now - d.last_seen).total_seconds() > config.OFFLINE_AFTER_SECONDS \
-                and d.status not in ("offline", "quarantined"):
-            d.status = "offline"
+        silent = d.last_seen and (now - d.last_seen).total_seconds() > config.OFFLINE_AFTER_SECONDS
+        if silent and d.status == "quarantined":  # report once per silence, also after someone closed it
+            silent = not db.scalar(select(Alert.id).where(
+                Alert.device_id == d.device_id, Alert.title == OFFLINE_TITLE,
+                Alert.updated_at >= d.last_seen).limit(1))
+        if silent and d.status != "offline":
+            if d.status != "quarantined":
+                d.status = "offline"
             went_offline.append(d.device_id)
             raise_alert(db, device_id=d.device_id, severity="warning", category="connectivity",
-                        title="Device offline",
+                        title=OFFLINE_TITLE,
                         message=f"No telemetry from {d.device_id} for over {config.OFFLINE_AFTER_SECONDS}s.",
                         recommended_action="Check power, battery and network link.", dedupe_minutes=60)
         d.health_score = compute_health(db, d)
     return went_offline
+
+
+def device_is_back(db: Session, device_id: str) -> None:
+    """The device sent valid data again: its "Device offline" alert no longer applies."""
+    db.execute(update(Alert).where(
+        Alert.device_id == device_id, Alert.title == OFFLINE_TITLE, Alert.status != "resolved",
+    ).values(status="resolved", updated_at=utcnow()).execution_options(synchronize_session=False))
 
 
 def resolve_stale_alerts(db: Session) -> int:
@@ -402,12 +433,16 @@ def security_report(db: Session, minutes: int = 60) -> dict:
     sec_alerts = db.scalars(select(Alert).where(Alert.category.in_(("security", "firmware")),
                                                 Alert.status != "resolved")
                             .order_by(Alert.updated_at.desc()).limit(25)).all()
+    # Unregistered ids are chosen by the sender: list a few, so a flood cannot crowd out real evidence.
+    rogues = sorted((d for d in by_device if d not in known), key=lambda d: -sum(by_device[d].values()))
+    hidden = set(rogues[MAX_ROGUES_REPORTED:])
     return {
         "window_minutes": minutes,
         "failed_auth_attempts": len(events),
-        "failures_by_device": {d: dict(c) for d, c in by_device.items()},
-        "source_ips": {d: sorted(s) for d, s in ips.items()},
-        "rogue_device_ids": sorted(d for d in by_device if d not in known),
+        "failures_by_device": {d: dict(c) for d, c in by_device.items() if d not in hidden},
+        "source_ips": {d: sorted(s)[:10] for d, s in ips.items() if d not in hidden},
+        "rogue_device_count": len(rogues),
+        "rogue_device_ids": sorted(set(rogues) - hidden),
         "auth_states": dict(Counter(a.auth_state for a in auth_rows)),
         "locked_or_revoked": [a.device_id for a in auth_rows if a.auth_state in ("locked", "revoked")],
         "quarantined_devices": list(db.scalars(select(Device.device_id).where(Device.status == "quarantined"))),

@@ -99,7 +99,7 @@ class CybersecurityAgent:
         findings, actions = [], []
         rogues = sec["rogue_device_ids"]
         if len(rogues) > MAX_ROGUES_LISTED:
-            findings.append(f"{len(rogues)} different unregistered device ids attempted to connect "
+            findings.append(f"{sec['rogue_device_count']} different unregistered device ids attempted to connect "
                             "(device-id enumeration or flooding).")
         for rogue in rogues[:MAX_ROGUES_LISTED]:
             findings.append(f"Rogue device id '{rogue}' attempted to connect from "

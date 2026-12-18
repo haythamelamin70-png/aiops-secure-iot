@@ -5,7 +5,7 @@ A device signs every telemetry request:
     signature = hex(HMAC_SHA256(signing_secret, f"{timestamp}.{nonce}.{raw_body}"))
 
 and sends the headers  X-Device-Id, X-API-Key, X-Timestamp, X-Nonce, X-Signature.
-The server checks, in order: device known -> not revoked/locked -> key valid and
+The server checks, in order: device known -> not revoked, source not locked -> key valid and
 not expired -> clock skew -> nonce never seen (replay) -> signature (integrity).
 Every attempt is written to auth_events and the authentication_status row is updated.
 """
@@ -72,6 +72,19 @@ def record_event(db: Session, device_id: str, ip: str, ok: bool, reason: str) ->
     db.add(AuthEvent(device_id=device_id[:64], source_ip=ip, success=ok, reason=reason))
 
 
+def _source_failures(db: Session, auth: AuthStatus, source_ip: str, now: datetime) -> int:
+    """Failed attempts by this source on this device in the lockout window, since the source's last
+    success and since the credentials were issued. The lock is per source: anyone can read a device
+    id, so a stranger's wrong guesses must never shut out the genuine device."""
+    since = max(now - timedelta(minutes=config.LOCKOUT_MINUTES), auth.key_issued_at)
+    mine = (AuthEvent.device_id == auth.device_id, AuthEvent.source_ip == source_ip)
+    last_ok = db.scalar(select(func.max(AuthEvent.timestamp)).where(
+        *mine, AuthEvent.success.is_(True), AuthEvent.reason == "ok", AuthEvent.timestamp >= since))
+    return db.scalar(select(func.count()).select_from(AuthEvent).where(
+        *mine, AuthEvent.success.is_(False), AuthEvent.reason != "locked",
+        AuthEvent.timestamp >= (last_ok or since))) or 0
+
+
 def authenticate(db: Session, *, device_id: str, api_key: str, timestamp: str, nonce: str,
                  signature: str, body: bytes, source_ip: str) -> AuthResult:
     now = utcnow()
@@ -104,19 +117,20 @@ def authenticate(db: Session, *, device_id: str, api_key: str, timestamp: str, n
             severity, title = "critical", "Brute-force / credential stuffing attack"
             message += (f" {recent + 1} failed attempts against {device_id} in the last 5 minutes "
                         f"(source {source_ip}).")
-        if auth.consecutive_failures >= config.LOCKOUT_THRESHOLD and auth.auth_state != "revoked":
+        from_source = _source_failures(db, auth, source_ip, now) + 1
+        if from_source >= config.LOCKOUT_THRESHOLD and auth.auth_state != "revoked":
             auth.auth_state = "locked"
             auth.locked_until = now + timedelta(minutes=config.LOCKOUT_MINUTES)
             severity, title = "critical", "Device locked after repeated auth failures"
-            message += (f" Device locked for {config.LOCKOUT_MINUTES} min after "
-                        f"{auth.consecutive_failures} consecutive failures (possible brute force).")
+            message += (f" Requests for this device from {source_ip} are blocked for up to "
+                        f"{config.LOCKOUT_MINUTES} min after {from_source} failures (possible brute force).")
         record_event(db, device_id, source_ip, False, reason)
         return AuthResult(False, reason, device, (severity, title, message))
 
     if auth.auth_state == "revoked":
         return fail("revoked", "critical", "Revoked device attempted to connect",
                     f"{device_id} has revoked credentials but is still transmitting from {source_ip}.")
-    if auth.locked_until and auth.locked_until > now:
+    if _source_failures(db, auth, source_ip, now) >= config.LOCKOUT_THRESHOLD:
         record_event(db, device_id, source_ip, False, "locked")
         return AuthResult(False, "locked", device, None)
     if not api_key or not _equal(hash_key(api_key), auth.api_key_hash):

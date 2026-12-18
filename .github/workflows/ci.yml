@@ -75,3 +75,32 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  production:
+    name: Rehearse the production deployment
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Deploy with deploy/deploy.sh (build mode, as on the OCI VM)
+        run: |
+          sudo git config --system --add safe.directory '*'
+          sudo mkdir -p /opt/aiops/pgdata /opt/aiops/caddy
+          sudo git clone --quiet "$GITHUB_WORKSPACE" /opt/aiops/app
+          printf '%s\n' DEPLOY_MODE=build IMAGE_REGISTRY=local IMAGE_TAG=latest SITE_ADDRESS=:80 AGENT_MODE=rules \
+            "POSTGRES_PASSWORD=$(openssl rand -hex 24)" "ADMIN_TOKEN=$(openssl rand -hex 24)" \
+            RATE_LIMIT_READ_PER_MIN=20 | sudo install -m 600 /dev/stdin /opt/aiops/.env
+          sudo bash deploy/deploy.sh "$(git rev-parse HEAD)"
+      - name: Check the running stack
+        run: |
+          curl -fsS http://localhost/api/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/docs)" = 404
+          if curl -s --max-time 3 http://localhost:8000/api/health; then echo "backend port is exposed"; exit 1; fi
+          codes="$(for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' -H "X-Forwarded-For: 1.2.3.$i" http://localhost/api/health; done)"
+          echo "faked client addresses: $codes"
+          grep -q 429 <<<"$codes"
+      - name: Logs on failure
+        if: failure()
+        run: for c in $(sudo docker ps -aq); do sudo docker logs --tail=80 "$c"; done

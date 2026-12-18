@@ -29,6 +29,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-aiops}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aiops_iot}
+      FORWARDED_ALLOW_IPS: "*"       # port 8000 is not published: only the proxy below can reach it
       APP_ENV: production            # refuses weak ADMIN_TOKEN, hides /docs
       CORS_ORIGINS: ${CORS_ORIGINS:-}  # dashboard is same-origin; empty = no cross-origin access
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}

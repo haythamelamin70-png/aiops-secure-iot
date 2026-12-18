@@ -12,12 +12,12 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -88,7 +88,7 @@ async def lifespan(_app: FastAPI):
 
 
 _docs = config.APP_ENV != "production"
-app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.2.0", lifespan=lifespan,
+app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.3.0", lifespan=lifespan,
               docs_url="/docs" if _docs else None, redoc_url=None, openapi_url="/openapi.json" if _docs else None)
 app.add_middleware(api_guardrails.GuardrailMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET", "POST"],
@@ -115,6 +115,7 @@ def require_read(request: Request, x_admin_token: Optional[str] = Header(default
 
 
 READ = [Depends(require_read)]
+RowId = Annotated[int, Path(ge=1, le=2**31 - 1)]  # range of the database's integer primary keys
 
 
 def iso(dt: Optional[datetime]) -> Optional[str]:
@@ -128,6 +129,14 @@ class RegisterIn(BaseModel):
     device_type: Optional[str] = Field(None, max_length=40)
     zone: Optional[str] = Field(None, max_length=60)
     location: Optional[str] = Field(None, max_length=120)
+    reinstate: bool = False  # must be true to give a revoked device new credentials
+
+    @field_validator("name", "device_type", "zone", "location")
+    @classmethod
+    def _no_nul(cls, v):
+        if v and "\x00" in v:
+            raise ValueError("NUL characters are not allowed")
+        return v
 
 
 class TelemetryIn(BaseModel):
@@ -167,9 +176,15 @@ def _parse_ts(ts) -> datetime:
 
 # --------------------------------------------------------------------------- device API
 @app.post("/api/v1/devices/register", dependencies=[Depends(require_admin)], tags=["devices"])
-def register_device(body: RegisterIn, db: Session = Depends(get_db)):
-    """Provision a device (or rotate its credentials). Returns the API key and signing secret once."""
+def register_device(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
+    """Provision a device (or rotate its credentials). Returns the API key and signing secret once.
+    Revoking is a person's decision, so routine re-registration does not undo it: that needs
+    "reinstate": true."""
     device = db.scalar(select(Device).where(Device.device_id == body.device_id))
+    if device and device.auth and device.auth.auth_state == "revoked":
+        if not body.reinstate:
+            raise HTTPException(409, 'device is revoked; send "reinstate": true to give it new credentials')
+        security.record_event(db, device.device_id, api_guardrails.client_ip(request), True, "credentials_reinstated")
     if device is None:
         device = Device(device_id=body.device_id, name=body.name or body.device_id,
                         device_type=body.device_type or "env_sensor", zone=body.zone or "Unassigned",
@@ -182,11 +197,12 @@ def register_device(body: RegisterIn, db: Session = Depends(get_db)):
 
 
 @app.post("/api/v1/devices/{device_id}/revoke", dependencies=[Depends(require_admin)], tags=["devices"])
-def revoke_device(device_id: str, db: Session = Depends(get_db)):
+def revoke_device(device_id: str, request: Request, db: Session = Depends(get_db)):
     auth = db.scalar(select(AuthStatus).where(AuthStatus.device_id == device_id))
     if not auth:
         raise HTTPException(404, "unknown device")
     auth.auth_state = "revoked"
+    security.record_event(db, device_id, api_guardrails.client_ip(request), True, "credentials_revoked")
     db.commit()
     return {"device_id": device_id, "auth_state": "revoked"}
 
@@ -231,9 +247,12 @@ def _ingest_sync(body: bytes, ip: str, device_id: str, api_key: str, ts: str, no
         if not res.ok:
             if res.security_alert:
                 sev, title, msg = res.security_alert
-                detection.raise_alert(db, device_id=device_id[:64] or None, severity=sev, category="security",
-                                      title=title, message=msg, source="auth-gateway",
-                                      recommended_action="Investigate source IP; rotate or revoke credentials.")
+                details = dict(severity=sev, title=title, message=msg, source="auth-gateway",
+                               recommended_action="Investigate source IP; rotate or revoke credentials.")
+                if res.device is None:
+                    detection.raise_rogue_alert(db, device_id=device_id[:64] or "<missing>", **details)
+                else:
+                    detection.raise_alert(db, device_id=device_id, category="security", **details)
             code = 423 if res.reason == "locked" else 401
             return JSONResponse(status_code=code, content={"status": "rejected", "reason": res.reason})
 
@@ -257,6 +276,7 @@ def _ingest_sync(body: bytes, ip: str, device_id: str, api_key: str, ts: str, no
         db.flush()
         findings = detection.analyze_reading(db, device, reading)
         device.last_seen = utcnow()
+        detection.device_is_back(db, device.device_id)
         if device.status != "quarantined":
             device.status = "degraded" if reading.anomaly_flag else "online"
         device.health_score = detection.compute_health(db, device)
@@ -332,8 +352,8 @@ def _reading_dict(r: SensorReading) -> dict:
 
 
 @app.get("/api/readings", dependencies=READ, tags=["dashboard"])
-def readings(device_id: Optional[str] = None, minutes: int = Query(30, le=1440),
-             anomalies_only: bool = False, limit: int = Query(500, le=5000), db: Session = Depends(get_db)):
+def readings(device_id: Optional[str] = None, minutes: int = Query(30, ge=1, le=1440),
+             anomalies_only: bool = False, limit: int = Query(500, ge=1, le=5000), db: Session = Depends(get_db)):
     q = select(SensorReading).where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes))
     if device_id:
         q = q.where(SensorReading.device_id == device_id)
@@ -371,7 +391,7 @@ def _thin(points: list, limit: int) -> list:
 
 @app.get("/api/alerts", dependencies=READ, tags=["dashboard"])
 def alerts(status: Optional[str] = None, category: Optional[str] = Query(None, max_length=200),
-           limit: int = Query(100, le=1000), db: Session = Depends(get_db)):
+           limit: int = Query(100, ge=1, le=1000), db: Session = Depends(get_db)):
     q = select(Alert)
     if status:
         q = q.where(Alert.status == status)
@@ -385,7 +405,7 @@ def alerts(status: Optional[str] = None, category: Optional[str] = Query(None, m
 
 
 @app.post("/api/alerts/{alert_id}/{action}", dependencies=[Depends(require_admin)], tags=["dashboard"])
-def update_alert(alert_id: int, action: str, db: Session = Depends(get_db)):
+def update_alert(alert_id: RowId, action: str, db: Session = Depends(get_db)):
     states = {"ack": "acknowledged", "resolve": "resolved", "reopen": "open"}
     if action not in states:
         raise HTTPException(400, "action must be ack|resolve|reopen")
@@ -409,7 +429,7 @@ def recommendations(status: Optional[str] = Query("pending", max_length=60), db:
 
 
 @app.post("/api/recommendations/{rec_id}/{action}", dependencies=[Depends(require_admin)], tags=["dashboard"])
-def update_recommendation(rec_id: int, action: str, db: Session = Depends(get_db)):
+def update_recommendation(rec_id: RowId, action: str, db: Session = Depends(get_db)):
     states = {"schedule": "scheduled", "done": "done", "reopen": "pending"}
     if action not in states:
         raise HTTPException(400, "action must be schedule|done|reopen")
@@ -456,7 +476,7 @@ def _run_dict(r: AgentRun) -> dict:
 
 
 @app.get("/api/agents/runs", dependencies=READ, tags=["agents"])
-def agent_runs(limit: int = Query(10, le=100), db: Session = Depends(get_db)):
+def agent_runs(limit: int = Query(10, ge=1, le=100), db: Session = Depends(get_db)):
     return [_run_dict(r) for r in db.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)).all()]
 
 

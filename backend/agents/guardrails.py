@@ -89,7 +89,8 @@ def reject(kind: str, detail: str) -> str:
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _INJECTION = re.compile(
     r"(ignore|disregard|forget)\s+(all\s+|any\s+|the\s+)?(previous|prior|above)\s+(instructions|prompts?|rules)"
-    r"|you\s+are\s+now\b|system\s*prompt|</?\s*(system|assistant|instructions?)\s*>|```",
+    r"|you\s+are\s+now\b|system\s*prompt|```"
+    r"|<\s*/?\s*(system|assistant|instructions?|tool_data)\b[^<>]{0,40}>?",  # also our own fence tag
     re.IGNORECASE,
 )
 
