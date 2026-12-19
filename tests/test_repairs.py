@@ -27,7 +27,7 @@ from backend.agents import tools  # noqa: E402
 from backend.database import session_scope  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.models import Alert, AuthEvent, Base, Device, utcnow  # noqa: E402
-from simulator.sensor_simulator import Simulator  # noqa: E402
+from simulator.sensor_simulator import SimDevice, Simulator  # noqa: E402
 
 ADMIN = {"X-Admin-Token": "test-admin"}
 ROOT = Path(__file__).resolve().parent.parent
@@ -202,3 +202,11 @@ def test_container_does_not_trust_every_proxy_header():
     prod = (ROOT / "deploy" / "docker-compose.prod.yml").read_text(encoding="utf-8")
     backend = prod.split("\n  backend:")[1].split("\n  proxy:")[0]
     assert 'FORWARDED_ALLOW_IPS: "*"' in backend and "ports:" not in backend
+
+
+def test_a_motor_keeps_its_normal_vibration_after_a_simulator_restart():
+    def level(device_id):
+        return SimDevice(device_id, "motor_monitor", "Zone D - Loading Dock", 24.0, 50.0, "3.1.0").vib_base
+
+    assert level("MTR-D01") == level("MTR-D01") != level("MTR-D03")
+    assert all(1.2 <= level(f"MTR-D0{n}") <= 2.5 for n in (1, 2, 3))
