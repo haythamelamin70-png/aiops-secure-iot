@@ -93,12 +93,20 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
   </div>
   <div class="spacer"></div>
   <span class="sub" id="updated">connecting…</span>
-  <input id="admin-token" type="password" placeholder="Admin token" style="width:170px" title="Needed to run agents and acknowledge alerts">
+  <input id="admin-token" type="password" placeholder="Admin token" style="width:170px" title="Needed to run agents, decide on requests and acknowledge alerts">
   <button class="primary" id="run-agents">Run AI agents</button>
 </header>
 
 <main>
   <div class="row r-kpi" id="kpis"></div>
+
+  <section class="card" id="approvals-card">
+    <h2>Waiting for your decision <span id="approvals-count"></span></h2>
+    <p class="hint">An agent asks, a person decides. Nothing happens to the device until you approve. Unanswered requests expire without effect. <span class="err" id="approvals-err"></span></p>
+    <div class="controls" id="approvals-note-row"><input id="approvals-note" maxlength="500" placeholder="Note for your decision (optional)" aria-label="Note for your decision" style="flex:1;max-width:420px"></div>
+    <div class="scroll"><table id="approvals-table"></table></div>
+    <details><summary>Earlier decisions</summary><div class="scroll"><table id="approvals-history"></table></div></details>
+  </section>
 
   <div class="row r-2">
     <section class="card">
@@ -213,8 +221,10 @@ async function get(path) {
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
   return r.json();
 }
-async function post(path) {
-  const r = await fetch(API + path, {method: "POST", headers: {"X-Admin-Token": tokenInput.value}});
+async function post(path, data) {
+  const r = await fetch(API + path, {method: "POST",
+    headers: {"X-Admin-Token": tokenInput.value, ...(data ? {"Content-Type": "application/json"} : {})},
+    body: data && JSON.stringify(data)});
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
   return body;
@@ -428,6 +438,29 @@ async function renderRecs() {
   wireActions("rec-table", "rec-err", b => `/api/recommendations/${b.dataset.id}/${b.dataset.a}`);
 }
 
+async function renderApprovals() {
+  const [waiting, done] = await Promise.all([get("/api/approvals"), get("/api/approvals?status=approved,rejected,expired&limit=20")]);
+  document.getElementById("approvals-count").textContent = waiting.length ? `(${waiting.length})` : "";
+  document.getElementById("approvals-note-row").style.display = waiting.length ? "" : "none";
+  const what = r => `<b>${esc(r.action)} ${esc(r.device_id)}</b><div class="muted">${esc(r.reason)}</div>`;
+  document.getElementById("approvals-table").innerHTML = waiting.length
+    ? `<tr><th>Request</th><th>Evidence</th><th>Asked by</th><th>Asked</th><th></th></tr>` + waiting.map(r =>
+      `<tr><td>${what(r)}</td><td>${esc(r.evidence)}</td><td class="muted">${esc(r.source)}</td><td class="muted" style="white-space:nowrap">${ago(r.requested_at)}</td>
+      <td style="white-space:nowrap"><button class="small" data-a="approve" data-id="${r.id}" data-d="${esc(r.device_id)}">Approve</button> <button class="small" data-a="reject" data-id="${r.id}" data-d="${esc(r.device_id)}">Reject</button></td></tr>`).join("")
+    : `<tr><td class="muted">Nothing is waiting for you.</td></tr>`;
+  document.getElementById("approvals-history").innerHTML = done.length
+    ? `<tr><th>Request</th><th>Decision</th><th>Note</th><th>When</th></tr>` + done.map(r =>
+      `<tr><td>${what(r)}</td><td>${esc(r.status)}</td><td class="muted">${esc(r.note || "—")}</td><td class="muted" style="white-space:nowrap">${ago(r.decided_at)}</td></tr>`).join("")
+    : `<tr><td class="muted">No decisions yet.</td></tr>`;
+  const err = document.getElementById("approvals-err"), noteBox = document.getElementById("approvals-note");
+  document.querySelectorAll("#approvals-table button[data-a]").forEach(b => b.onclick = async () => {
+    if (b.dataset.a === "approve" && !confirm(`Quarantine ${b.dataset.d}? Its data will be marked as untrusted until you release it.`)) return;
+    try { await post(`/api/approvals/${b.dataset.id}/${b.dataset.a}`, {note: noteBox.value}); err.textContent = noteBox.value = ""; }
+    catch (e) { err.textContent = e.message; }
+    refresh();
+  });
+}
+
 async function renderAgentReport() {
   const runs = await get("/api/agents/runs?limit=1");
   const el = document.getElementById("agent-report");
@@ -442,6 +475,7 @@ async function renderAgentReport() {
       <span class="badge ${riskCls} risk"><span class="dot"></span>Risk: ${esc(r.risk_level || run.status)}</span>
       <span class="muted">Run #${run.id} · ${run.mode} · ${run.trigger} · ${ago(run.finished_at || run.started_at)}</span></div>
     <p>${esc(r.summary || run.summary)}</p>${r.note ? `<p class="muted">${esc(r.note)}</p>` : ""}
+    ${list("Waiting for approval when this run ended (not done yet)", r.waiting_for_approval)}
     ${list("Device health", r.health_findings)}${list("Anomalies", r.anomaly_findings)}${list("Cybersecurity", r.security_findings)}${list("Maintenance", r.maintenance_findings)}${actions}
     ${run.error ? `<details data-k="err"><summary>Error details</summary><pre>${esc(run.error)}</pre></details>` : ""}
     ${r.specialist_outputs ? `<details data-k="spec"><summary>Specialist agent outputs</summary><pre>${esc(r.specialist_outputs.join("\n\n---\n\n"))}</pre></details>` : ""}`;
@@ -472,7 +506,7 @@ async function refresh() {
       zs.value = zones.includes(cur) ? cur : zones.find(z => z.includes("Cold")) || zones[0];
     }
     renderKpis(s); renderHealth(); renderDevices(); renderCategories(s.open_alerts_by_category);
-    await Promise.all([renderLine(), renderAlerts(), renderSecurity(), renderAuth(), renderFirmware(), renderRecs(), renderAgentReport()]);
+    await Promise.all([renderLine(), renderAlerts(), renderSecurity(), renderAuth(), renderFirmware(), renderRecs(), renderApprovals(), renderAgentReport()]);
     document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (e) {
     document.getElementById("updated").textContent = needToken ? "Locked: " + e.message : "Backend unreachable: " + e.message;

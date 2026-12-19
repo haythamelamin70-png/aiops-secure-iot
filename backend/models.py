@@ -159,6 +159,24 @@ class MaintenanceRecommendation(Base):
     status: Mapped[str] = mapped_column(String(15), default="pending")  # pending, scheduled, done
 
 
+class ApprovalRequest(Base):
+    """An action an agent wants to take, waiting for a person (human in the loop). Also the audit trail."""
+    __tablename__ = "approval_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)  # last time an agent asked
+    action: Mapped[str] = mapped_column(String(20))  # quarantine
+    device_id: Mapped[str] = mapped_column(String(64), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(15), default="pending", index=True)  # pending, approved, rejected, expired
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    decided_from: Mapped[str] = mapped_column(String(64), default="")  # address; the admin token is shared, so no name
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+
+
 class AgentRun(Base):
     __tablename__ = "agent_runs"
 

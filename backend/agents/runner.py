@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from .. import config
 from ..database import session_scope
-from ..models import AgentRun, utcnow
+from ..models import AgentRun, ApprovalRequest, utcnow
 from . import guardrails
 from .crew import crewai_available, run_crewai
 from .rule_agents import run_rule_crew
@@ -25,7 +25,14 @@ def _validated(report: dict) -> dict:
     clean, err = guardrails.validate_report(report)
     if clean is None:
         raise ValueError(f"Agent report failed the output guardrail: {err}")
-    return {**clean, **extra}
+    return guardrails.ground_report({**clean, **extra})
+
+
+def _waiting_for_approval() -> list[str]:
+    """Taken from the database, not from the model, so the report cannot claim a pending action is done."""
+    with session_scope() as db:
+        return [f"{r.action.capitalize()} {r.device_id}" for r in db.scalars(select(ApprovalRequest).where(
+            ApprovalRequest.status == "pending").order_by(ApprovalRequest.id).limit(20))]
 
 
 def resolve_mode() -> tuple[str, str]:
@@ -63,7 +70,7 @@ def run_agents(trigger: str = "manual") -> int | None:
         guardrails.start_run()
         events: list[dict] = []
         try:
-            report = run_crewai() if mode == "crewai" else _validated(run_rule_crew())
+            report = _validated(run_crewai() if mode == "crewai" else run_rule_crew())
             status, error = "completed", ""
         except Exception as exc:
             log.exception("Agent run failed")
@@ -83,6 +90,7 @@ def run_agents(trigger: str = "manual") -> int | None:
         finally:
             events += guardrails.end_run()
         report["guardrail_events"] = events
+        report["waiting_for_approval"] = _waiting_for_approval()
         with session_scope() as db:
             run = db.get(AgentRun, run_id)
             run.finished_at = utcnow()

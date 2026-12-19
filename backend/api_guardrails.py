@@ -22,13 +22,15 @@ def check_production_config() -> list[str]:
         problems.append("ADMIN_TOKEN is empty, a default value or shorter than 24 characters")
     if "*" in config.CORS_ORIGINS:
         problems.append("CORS_ORIGINS is '*' (set it to the dashboard origin)")
+    if not config.AGENT_QUARANTINE_NEEDS_APPROVAL:
+        problems.append("AGENT_QUARANTINE_NEEDS_APPROVAL is off (agents act without a person)")
     return problems
 
 
 def enforce_production_config() -> None:
     if config.APP_ENV != "production":
         return
-    problems = [p for p in check_production_config() if not p.startswith("CORS")]
+    problems = [p for p in check_production_config() if p.startswith("ADMIN_TOKEN")]  # the others only warn
     if problems:
         raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
 

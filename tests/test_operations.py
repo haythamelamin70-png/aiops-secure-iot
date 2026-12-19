@@ -107,10 +107,17 @@ def test_interrupted_runs_are_closed(client):
 
 
 # --------------------------------------------------------------------------- operator workflow
+def _approve_quarantine(client, device_id):
+    assert "sent for human approval" in tools.quarantine_device(device_id, "impersonation", "test")
+    req = next(r for r in client.get("/api/approvals").json() if r["device_id"] == device_id)
+    assert client.post(f"/api/approvals/{req['id']}/approve", headers=ADMIN).status_code == 200
+    assert _status(client, device_id)["status"] == "quarantined"
+
+
 def test_impersonation_quarantine_and_release(client):
     creds = _register(client, "ENV-A01")
     assert _send(client, creds, {"device_id": "ENV-B01"}).json()["reason"] == "identity_mismatch"
-    assert tools.quarantine_device("ENV-A01", "impersonation", "test") == "ENV-A01 quarantined."
+    _approve_quarantine(client, "ENV-A01")
 
     assert client.post("/api/v1/devices/ENV-A01/release").status_code == 401
     assert client.post("/api/v1/devices/ENV-A01/release", headers=ADMIN).status_code == 200
@@ -119,7 +126,7 @@ def test_impersonation_quarantine_and_release(client):
     # the evidence a human already reviewed cannot quarantine it again, new evidence can
     assert "no evidence" in tools.quarantine_device("ENV-A01", "again", "test")
     _send(client, creds, {"device_id": "ENV-B01"})
-    assert tools.quarantine_device("ENV-A01", "new evidence", "test") == "ENV-A01 quarantined."
+    _approve_quarantine(client, "ENV-A01")
 
 
 def test_revoked_device_is_rejected(client):
@@ -171,7 +178,7 @@ def test_recommendation_lifecycle(client):
 def test_reads_can_require_the_admin_token(client, monkeypatch):
     monkeypatch.setattr(config, "REQUIRE_AUTH_FOR_READS", True)
     for path in ("summary", "devices", "devices/ENV-A01", "readings", "timeseries", "alerts",
-                 "recommendations", "firmware", "auth", "agents/runs"):
+                 "recommendations", "approvals", "firmware", "auth", "agents/runs"):
         assert client.get(f"/api/{path}").status_code == 401, path
         assert client.get(f"/api/{path}", headers=ADMIN).status_code == 200, path
     assert client.get("/api/health").status_code == 200

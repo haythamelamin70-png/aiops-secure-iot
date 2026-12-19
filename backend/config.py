@@ -35,6 +35,11 @@ def _int(name: str, default: int) -> int:
     return int(value) if value else default
 
 
+def _on_unless_false(name: str) -> bool:
+    """Safety switch: on by default, only an explicit "false" turns it off."""
+    return os.getenv(name, "").strip().lower() not in ("0", "false", "no", "off")
+
+
 # Any SQLAlchemy URL works: SQLite (default), PostgreSQL, MySQL ...
 #   postgresql+psycopg://user:pass@localhost:5432/aiops_iot
 #   mysql+pymysql://user:pass@localhost:3306/aiops_iot
@@ -58,6 +63,9 @@ CREW_INTERVAL_SECONDS = _int("CREW_INTERVAL_SECONDS", 900)
 AGENT_MAX_ALERTS = _int("AGENT_MAX_ALERTS", 15)
 AGENT_MAX_RECOMMENDATIONS = _int("AGENT_MAX_RECOMMENDATIONS", 20)
 AGENT_MAX_QUARANTINES = _int("AGENT_MAX_QUARANTINES", 3)
+# Human in the loop: an agent's quarantine waits until a person approves it on the dashboard.
+AGENT_QUARANTINE_NEEDS_APPROVAL = _on_unless_false("AGENT_QUARANTINE_NEEDS_APPROVAL")
+APPROVAL_EXPIRE_HOURS = _int("APPROVAL_EXPIRE_HOURS", 24)   # unanswered requests lapse without effect (0 = never)
 AGENT_MAX_SECONDS = _int("AGENT_MAX_SECONDS", 300)          # per agent
 AGENT_MAX_RPM = _int("AGENT_MAX_RPM", 30)                   # LLM requests per minute
 AGENT_LLM_TIMEOUT_SECONDS = _int("AGENT_LLM_TIMEOUT_SECONDS", 120)

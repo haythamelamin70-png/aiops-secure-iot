@@ -130,7 +130,7 @@ table([
                                                     "security headers/CSP, production config checks."],
     ["Agents", "backend/agents/", "crew.py (CrewAI), rule_agents.py (fallback), tools.py, guardrails.py, runner.py."],
     ["Database", "database/schema.sql", "devices, sensor_readings, firmware_versions, authentication_status, "
-                                        "alerts, maintenance_recommendations, agent_runs, auth_events, seen_nonces."],
+                                        "alerts, maintenance_recommendations, approval_requests, agent_runs, auth_events, seen_nonces."],
     ["Simulator", "simulator/", "sensor_simulator.py, Colab notebook colab_sensor_simulator.ipynb."],
     ["Dashboard", "dashboard/index.html", "Health, readings, device status, security alerts, anomalies, maintenance."],
     ["Containers", "Dockerfile, docker-compose.yml", "Non-root multi-stage images; local stack with PostgreSQL."],
@@ -228,8 +228,8 @@ bullets([
     "<b>API:</b> sliding-window rate limits (telemetry / admin / read), admin brute-force lockout, 16 KB body limit, "
     "CSP and security headers, CORS allow-list, docs hidden and weak admin tokens refused when APP_ENV=production.",
     "<b>Agents:</b> tool output sanitised against prompt injection and wrapped as untrusted data; per-run budgets "
-    "(15 alerts, 20 recommendations, 3 quarantines); quarantine only with recorded evidence (bad signatures, "
-    "replays, impersonation, tampered firmware) and released only by a person; agents can never revoke credentials; final report validated against a schema "
+    "(15 alerts, 20 recommendations, 3 quarantines); an agent can only ask for a quarantine, with recorded evidence (bad signatures, "
+    "replays, impersonation, tampered firmware), and a person approves or rejects it on the dashboard; unanswered requests expire; agents can never revoke credentials; final report validated against a schema "
     "with retries; time, request-rate and LLM-timeout limits; every allowed or blocked action written to "
     "guardrail_events.",
 ])

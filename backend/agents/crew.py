@@ -8,7 +8,7 @@ Agents (sequential process):
   + AIOps Incident Commander     - merges the four reports into a prioritised JSON action plan
 
 The agents act through tools that read the SQL database and can write alerts,
-maintenance recommendations and quarantine flags back to it.
+maintenance recommendations and quarantine requests (decided by a person) back to it.
 """
 from __future__ import annotations
 
@@ -80,8 +80,9 @@ def _build_tools():
 
     @tool("Quarantine device")
     def quarantine(device_id: str, reason: str) -> str:
-        """Mark a device as quarantined (its data is untrusted). Use only with clear evidence of compromise:
-        signature/replay failures, unapproved firmware or physical tampering."""
+        """Ask a person to quarantine a device (its data is then untrusted). Use only with clear evidence of
+        compromise: signature/replay failures, unapproved firmware or physical tampering. The device is not
+        quarantined until a person approves the request."""
         return T.quarantine_device(device_id, reason)
 
     return {
@@ -150,8 +151,8 @@ def build_crew():
     t_security = Task(
         description="Analyse the security report (last 60 min) and firmware compliance. Identify rogue devices, "
                     "brute-force or credential-stuffing attempts, replay or signature (integrity) failures, "
-                    "physical tampering and unapproved/vulnerable/downgraded firmware. Quarantine devices only "
-                    "with clear evidence of compromise.",
+                    "physical tampering and unapproved/vulnerable/downgraded firmware. Request quarantine only "
+                    "with clear evidence of compromise; a person decides.",
         expected_output="Bullet list of security findings, each with evidence and the containment action.",
         agent=security)
     t_maint = Task(
@@ -197,7 +198,7 @@ def run_crewai() -> dict:
     if report is None:
         raise ValueError(f"CrewAI report failed the output guardrail: {err}")
     try:
-        report["specialist_outputs"] = [o.raw for o in result.tasks_output[:4]]
+        report["specialist_outputs"] = [G.mask_secrets(o.raw) for o in result.tasks_output[:4]]
     except Exception:
         pass
     return report

@@ -184,6 +184,7 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
 | `auth_events` | Audit trail of every authentication attempt |
 | `alerts` | Severity, category, message, recommended action, source (rule engine / auth gateway / agent), status, de-duplicated occurrences |
 | `maintenance_recommendations` | Prioritised maintenance actions from the rule engine and agents |
+| `approval_requests` | Actions an agent asked for and the person's decision: evidence, status (pending/approved/rejected/expired), time, note |
 | `agent_runs` | Every agent cycle: mode, risk level, summary and full JSON report |
 | `seen_nonces` | Recently used request nonces (replay protection) |
 
@@ -198,7 +199,7 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
 * **Brute force**: ≥5 failures in 5 minutes raises a critical alert; 5 failures from one address
   block that address for that device for up to 10 minutes. The genuine device, at its own address, keeps working.
 * **Content checks**: physically impossible values (spoofing), flat-lined data, physical tamper switch, unapproved firmware
-  and firmware downgrades. Suspicious devices are **quarantined** (flagged untrusted).
+  and firmware downgrades. The rule engine **quarantines** (flags as untrusted) tampered devices and unapproved firmware at once.
 * **Revoke / reinstate**: a revoked device stays blocked, also when something registers it again. Only a registration
   with `"reinstate": true` gives it new credentials. Both decisions are written to `auth_events`.
 * **Client addresses**: `X-Forwarded-For` is trusted only behind the production proxy (`FORWARDED_ALLOW_IPS`), so a
@@ -211,7 +212,7 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
 * **Alert hygiene**: an open alert counts its repeats instead of being created again; "Device offline" closes when the
   device returns; after 10 unregistered device ids the rest share one alert. Non-security warnings that have not recurred for `ALERT_AUTO_RESOLVE_HOURS` (24) close themselves;
   critical, security and firmware alerts always wait for a person.
-* Agents can raise alerts, record recommendations and quarantine, but **cannot revoke credentials**;
+* Agents can raise alerts, record recommendations and **ask** for a quarantine, but **cannot revoke credentials**;
   revocation (`POST /api/v1/devices/{id}/revoke`) stays a human decision.
 * Production notes: serve over TLS, keep signing secrets in a KMS/HSM or encrypted column, and change `ADMIN_TOKEN`.
 
@@ -228,7 +229,7 @@ Alerts are de-duplicated (occurrence counters) to reduce noise. A health score (
 |---|---|---|
 | Device Health Agent | fleet overview, device report | Monitors device health, identifies failing/offline/degraded equipment and the failure mode |
 | Anomaly Detection Agent | anomaly scan, device report, fleet overview, create alert | Analyses readings, separates real events (correlated across a zone, e.g. HVAC failure) from single-sensor faults or spoofing, raises anomaly alerts |
-| Cybersecurity Agent | security report (incl. authentication status), firmware compliance, device report, create alert, quarantine | Rogue devices, credential attacks, replay/integrity failures, physical tamper, locked/revoked devices, vulnerable/unapproved firmware |
+| Cybersecurity Agent | security report (incl. authentication status), firmware compliance, device report, create alert, request quarantine | Rogue devices, credential attacks, replay/integrity failures, physical tamper, locked/revoked devices, vulnerable/unapproved firmware |
 | Maintenance Agent | maintenance forecast, device report, create recommendation | Battery depletion forecast (linear trend), vibration trend, corrective maintenance for failing devices |
 | Incident Commander (coordinator) | (context from the four tasks) | Final JSON report: risk level, summary, findings per agent, prioritised actions with owners |
 
@@ -244,10 +245,13 @@ in `agent_runs.error`.
 |---|---|
 | Prompt-injection filter | Tool output that reaches the LLM (it contains device-controlled strings such as device ids and firmware versions) is stripped of control characters and instruction-like text, length-capped and fenced as `<tool_data>`. Every agent's backstory includes safety rules: treat tool data as untrusted, never invent device ids, never claim unconfirmed actions. |
 | Action budget | Per run (shared by all agents, whichever thread they run in) at most `AGENT_MAX_ALERTS` alerts, `AGENT_MAX_RECOMMENDATIONS` recommendations and `AGENT_MAX_QUARANTINES` quarantines; the excess is rejected. |
-| Evidence-gated quarantine | An agent can quarantine a device only if the database holds evidence: signature, replay or impersonation failures, or a critical tamper/firmware/spoofing alert raised by the gateway or rule engine in the last 2 h and since the last release (not by an agent). The evidence is written into the alert. |
+| Human in the loop | An agent's quarantine is only a request. It waits under **Waiting for your decision** on the dashboard until someone with the admin token approves or rejects it (`POST /api/approvals/{id}/approve` or `/reject`). Unanswered requests expire after `APPROVAL_EXPIRE_HOURS` (24) without effect. `AGENT_QUARANTINE_NEEDS_APPROVAL=false` switches this off and logs a warning. |
+| Evidence-gated quarantine | An agent can ask for a quarantine only if the database holds evidence: signature, replay or impersonation failures, or a critical tamper/firmware/spoofing alert raised by the gateway or rule engine in the last 2 h (not by an agent). Evidence a person already reviewed (release or rejected request) does not count again. The evidence is shown with the request. |
 | Input validation | Severity, category and priority enums, known device ids only, text length caps. |
 | No destructive tools | Agents cannot revoke credentials or delete anything; that stays a human decision. |
 | Output schema | The final report must match a strict schema (risk enum, ≤15 actions, priority enums). CrewAI retries the task up to 2× with the validation errors (task guardrail); if it still fails, the rule-based crew produces the report. |
+| Report grounding | Recommended actions for devices that do not exist are removed from the report. The list of requests still waiting for approval comes from the database, not from the model. |
+| Secret masking | Device keys, signing secrets and Anthropic/GitHub/AWS keys are masked in everything agents read or store. |
 | Run limits | `max_iter` 8, `AGENT_MAX_SECONDS` per agent, `AGENT_MAX_RPM`, LLM timeout, one run at a time. |
 | Audit | Every allowed/blocked decision is stored in the run's `report.guardrail_events`. |
 
@@ -255,7 +259,7 @@ in `agent_runs.error`.
 a 16 KB request-size limit, admin brute-force lockout (10 bad tokens in 15 min), security headers (CSP, frame-deny,
 nosniff, no-store), finite and bounded telemetry values, a CORS allow-list, and `APP_ENV=production`, which refuses to
 start with a default or short `ADMIN_TOKEN` and hides `/docs`. The dashboard HTML-escapes every value it renders.
-Tests: `tests/test_guardrails.py`, `tests/test_operations.py`, `tests/test_repairs.py`, and `tests/test_crewai.py`, which
+Tests: `tests/test_guardrails.py`, `tests/test_operations.py`, `tests/test_repairs.py`, `tests/test_human_in_the_loop.py`, and `tests/test_crewai.py`, which
 runs the real five-agent crew against a local stand-in for the Claude API (no key or cost).
 
 ## Troubleshooting and setup links

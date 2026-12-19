@@ -6,7 +6,7 @@ import json
 
 from sqlalchemy import select
 
-from .. import detection
+from .. import approvals, config, detection
 from ..database import session_scope
 from ..models import Device
 from . import guardrails as G
@@ -99,8 +99,9 @@ def create_maintenance_recommendation(device_id: str, priority: str, action: str
 
 
 def quarantine_device(device_id: str, reason: str, source: str = "crewai-agent") -> str:
-    """Flags a device as quarantined so its data is treated as untrusted. Credential
-    revocation is deliberately NOT exposed to agents: it stays a human decision."""
+    """Asks a person to quarantine a device (its data is then treated as untrusted). With
+    AGENT_QUARANTINE_NEEDS_APPROVAL=false it happens at once. Credential revocation is deliberately
+    NOT exposed to agents: it stays a human decision."""
     device_id, reason = G.clean_text(device_id, 64), G.clean_text(reason, 1000)
     evidence = G.quarantine_evidence(device_id)
     if evidence is None:
@@ -110,14 +111,15 @@ def quarantine_device(device_id: str, reason: str, source: str = "crewai-agent")
         d = db.scalar(select(Device).where(Device.device_id == device_id))
         if d.status == "quarantined":
             return f"{device_id} is already quarantined."
+        if config.AGENT_QUARANTINE_NEEDS_APPROVAL and approvals.pending_for(db, device_id):
+            req = approvals.request_quarantine(db, device_id=device_id, reason=reason, evidence=evidence, source=source)
+            return f"Request #{req.id} already waits for human approval. {device_id} is NOT quarantined yet."
     if msg := G.consume("quarantines", f"{device_id}: {evidence}"):
         return msg
     with session_scope() as db:
+        if config.AGENT_QUARANTINE_NEEDS_APPROVAL:
+            req = approvals.request_quarantine(db, device_id=device_id, reason=reason, evidence=evidence, source=source)
+            return f"Request #{req.id} sent for human approval. {device_id} is NOT quarantined yet."
         d = db.scalar(select(Device).where(Device.device_id == device_id))
-        reason = f"{reason} [evidence: {evidence}]"
-        d.status = "quarantined"
-        detection.raise_alert(db, device_id=d.device_id, severity="critical", category="security",
-                              title="Device quarantined by security agent", message=reason, source=source,
-                              recommended_action="Human review required before releasing or revoking credentials.",
-                              dedupe_minutes=120)
+        approvals.apply_quarantine(db, d, reason=reason, evidence=evidence, source=source)
         return f"{d.device_id} quarantined."
