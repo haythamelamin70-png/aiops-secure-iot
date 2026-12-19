@@ -26,6 +26,10 @@ if [[ "$MODE" == "build" ]]; then
   TAG="$(git -C "$APP" rev-parse --short HEAD)"
   set_env IMAGE_TAG "$TAG"
   install -m 755 "$APP/deploy/deploy.sh" /opt/aiops/deploy.sh   # keep this script current
+  if [[ -f "$APP/deploy/backup.sh" ]]; then
+    install -m 755 "$APP/deploy/backup.sh" /opt/aiops/backup.sh
+    /opt/aiops/backup.sh --install || echo "Nightly backup could not be installed; deploying anyway." >&2
+  fi
   COMPOSE=(docker compose --env-file /opt/aiops/.env -f "$APP/deploy/docker-compose.prod.yml"
            -f "$APP/deploy/docker-compose.build.yml")
   IMAGE_TAG="$TAG" "${COMPOSE[@]}" build

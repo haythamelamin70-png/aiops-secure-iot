@@ -102,6 +102,18 @@ jobs:
           codes="$(for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' -H "X-Forwarded-For: 1.2.3.$i" http://localhost/api/health; done)"
           echo "faked client addresses: $codes"
           grep -q 429 <<<"$codes"
+      - name: Back up the database and restore the backup into an empty one
+        run: |
+          systemctl is-enabled aiops-backup.timer
+          sudo touch /opt/aiops/backups/manual.dump /opt/aiops/backups/daily-2020-01-0{1..8}.dump
+          sudo /opt/aiops/backup.sh
+          sudo ls /opt/aiops/backups
+          test "$(sudo sh -c 'ls /opt/aiops/backups/daily-*.dump | wc -l')" = 7
+          sudo test -f /opt/aiops/backups/manual.dump
+          DB="$(sudo docker ps -q --filter label=com.docker.compose.service=db)"
+          sudo docker exec "$DB" sh -c 'createdb -U "$POSTGRES_USER" restored'
+          sudo cat "/opt/aiops/backups/daily-$(date -u +%F).dump" | sudo docker exec -i "$DB" sh -c 'pg_restore --exit-on-error -U "$POSTGRES_USER" -d restored'
+          test "$(sudo docker exec "$DB" sh -c 'psql -U "$POSTGRES_USER" -d restored -Atc "select count(*) from devices"')" = 12
       - name: Logs on failure
         if: failure()
         run: for c in $(sudo docker ps -aq); do sudo docker logs --tail=80 "$c"; done
