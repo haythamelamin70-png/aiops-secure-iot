@@ -34,6 +34,24 @@ CREATE INDEX ix_alerts_status ON alerts (status);
 CREATE INDEX ix_alerts_created_at ON alerts (created_at);
 CREATE INDEX ix_alerts_device_id ON alerts (device_id);
 
+CREATE TABLE approval_requests (
+	id SERIAL NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	requested_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	action VARCHAR(20) NOT NULL, 
+	device_id VARCHAR(64) NOT NULL, 
+	reason TEXT NOT NULL, 
+	evidence TEXT NOT NULL, 
+	source VARCHAR(40) NOT NULL, 
+	status VARCHAR(15) NOT NULL, 
+	decided_at TIMESTAMP WITHOUT TIME ZONE, 
+	decided_from VARCHAR(64) NOT NULL, 
+	decision_note TEXT NOT NULL, 
+	PRIMARY KEY (id)
+);
+CREATE INDEX ix_approval_requests_device_id ON approval_requests (device_id);
+CREATE INDEX ix_approval_requests_status ON approval_requests (status);
+
 CREATE TABLE auth_events (
 	id SERIAL NOT NULL, 
 	device_id VARCHAR(64) NOT NULL, 

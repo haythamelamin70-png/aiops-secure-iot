@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from . import config
 from .models import (
-    AgentRun, Alert, AuthEvent, AuthStatus, Device, FirmwareVersion, MaintenanceRecommendation,
+    AgentRun, Alert, ApprovalRequest, AuthEvent, AuthStatus, Device, FirmwareVersion,
+    MaintenanceRecommendation,
     SensorReading, utcnow,
 )
 
@@ -348,7 +349,7 @@ def purge_old_data(db: Session) -> int:
     cutoff = utcnow() - timedelta(days=config.DATA_RETENTION_DAYS)
     return sum(db.execute(delete(model).where(column < cutoff)).rowcount for model, column in (
         (SensorReading, SensorReading.recorded_at), (AuthEvent, AuthEvent.timestamp),
-        (AgentRun, AgentRun.started_at)))
+        (AgentRun, AgentRun.started_at), (ApprovalRequest, ApprovalRequest.decided_at)))  # waiting ones have no date
 
 
 # --------------------------------------------------------------------------- reports for agents

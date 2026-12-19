@@ -12,7 +12,7 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,12 +21,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import api_guardrails, config, detection, security
-from .agents.guardrails import QUARANTINE_RELEASED
+from . import api_guardrails, approvals, config, detection, security
+from .agents.guardrails import QUARANTINE_RELEASED, clean_text
 from .agents.runner import close_interrupted_runs, resolve_mode, run_agents
 from .database import engine, get_db, session_scope
 from .models import (
-    AgentRun, Alert, AuthEvent, AuthStatus, Device, FirmwareVersion, MaintenanceRecommendation,
+    AgentRun, Alert, ApprovalRequest, AuthEvent, AuthStatus, Device, FirmwareVersion, MaintenanceRecommendation,
     SensorReading, utcnow,
 )
 from .seed import init_db
@@ -45,6 +45,7 @@ async def _housekeeping_loop():
                 gone = detection.refresh_device_states(db)
                 security.purge_old_nonces(db)
                 detection.resolve_stale_alerts(db)
+                approvals.expire_old(db)
                 if time.monotonic() - last_purge > 3600 or not last_purge:
                     last_purge = time.monotonic()
                     if removed := detection.purge_old_data(db):
@@ -88,7 +89,7 @@ async def lifespan(_app: FastAPI):
 
 
 _docs = config.APP_ENV != "production"
-app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.3.0", lifespan=lifespan,
+app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.4.0", lifespan=lifespan,
               docs_url="/docs" if _docs else None, redoc_url=None, openapi_url="/openapi.json" if _docs else None)
 app.add_middleware(api_guardrails.GuardrailMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET", "POST"],
@@ -137,6 +138,10 @@ class RegisterIn(BaseModel):
         if v and "\x00" in v:
             raise ValueError("NUL characters are not allowed")
         return v
+
+
+class DecisionIn(BaseModel):
+    note: str = Field("", max_length=500)
 
 
 class TelemetryIn(BaseModel):
@@ -220,7 +225,7 @@ def release_device(device_id: str, request: Request, db: Session = Depends(get_d
     device.status = "offline" if silent else "online"
     security.record_event(db, device_id, api_guardrails.client_ip(request), True, QUARANTINE_RELEASED)
     for a in db.scalars(select(Alert).where(Alert.device_id == device_id, Alert.status != "resolved",
-                                            Alert.title == "Device quarantined by security agent")):
+                                            Alert.title == approvals.QUARANTINED_TITLE)):
         a.status, a.updated_at = "resolved", utcnow()
     db.flush()
     device.health_score = detection.compute_health(db, device)
@@ -439,6 +444,33 @@ def update_recommendation(rec_id: RowId, action: str, db: Session = Depends(get_
     rec.status = states[action]
     db.commit()
     return {"id": rec.id, "status": rec.status}
+
+
+@app.get("/api/approvals", dependencies=READ, tags=["approvals"])
+def list_approvals(status: str = Query("pending", max_length=60), limit: int = Query(50, ge=1, le=200),
+                   db: Session = Depends(get_db)):
+    q = select(ApprovalRequest).where(ApprovalRequest.status.in_([s.strip() for s in status.split(",")]))
+    return [_approval_dict(r) for r in db.scalars(q.order_by(ApprovalRequest.id.desc()).limit(limit))]
+
+
+def _approval_dict(r: ApprovalRequest) -> dict:
+    return {"id": r.id, "created_at": iso(r.created_at), "requested_at": iso(r.requested_at), "action": r.action,
+            "device_id": r.device_id, "reason": r.reason, "evidence": r.evidence, "source": r.source,
+            "status": r.status, "decided_at": iso(r.decided_at), "note": r.decision_note}
+
+
+@app.post("/api/approvals/{request_id}/{decision}", dependencies=[Depends(require_admin)], tags=["approvals"])
+def decide_approval(request_id: RowId, decision: Literal["approve", "reject"], request: Request,
+                    body: Optional[DecisionIn] = None, db: Session = Depends(get_db)):
+    """Human decision on an action an agent asked for. Nothing happens to the device before "approve"."""
+    try:
+        req = approvals.decide(db, request_id, approve=decision == "approve",
+                               note=clean_text(body.note if body else ""), decided_from=api_guardrails.client_ip(request))
+    except approvals.DecisionError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.message)
+    db.commit()
+    return _approval_dict(req)
 
 
 @app.get("/api/firmware", dependencies=READ, tags=["dashboard"])

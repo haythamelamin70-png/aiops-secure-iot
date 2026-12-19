@@ -63,7 +63,7 @@ def test_quarantine_allowed_with_evidence(client):
     creds_bad = dict(creds, signing_secret="0" * 64)          # forged signature -> bad_signature event
     assert _signed(client, creds_bad, {"device_id": "MTR-D03"}).json()["reason"] == "bad_signature"
     msg = tools.quarantine_device("MTR-D03", "integrity failures", "test")
-    assert msg == "MTR-D03 quarantined.", msg
+    assert "sent for human approval" in msg, msg
     assert "[evidence:" in client.get("/api/alerts?category=security").text
 
 
