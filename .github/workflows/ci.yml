@@ -105,6 +105,7 @@ jobs:
       - name: Back up the database and restore the backup into an empty one
         run: |
           systemctl is-enabled aiops-backup.timer
+          sudo install -d -m 700 /opt/aiops/backups
           sudo touch /opt/aiops/backups/manual.dump /opt/aiops/backups/daily-2020-01-0{1..8}.dump
           sudo /opt/aiops/backup.sh
           sudo ls /opt/aiops/backups
