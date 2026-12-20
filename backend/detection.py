@@ -14,6 +14,7 @@ from typing import Iterable
 
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from . import config
 from .models import (
@@ -276,6 +277,16 @@ def analyze_reading(db: Session, device: Device, r: SensorReading) -> list[str]:
 
 
 # --------------------------------------------------------------------------- health
+def set_status(db: Session, device: Device, status: str) -> None:
+    """Change the status, but never overwrite a quarantine. The check is part of the UPDATE because a
+    person may approve a quarantine while a message from the same device is being processed."""
+    if device.status in (status, "quarantined"):
+        return
+    changed = db.execute(update(Device).where(Device.id == device.id, Device.status != "quarantined")
+                         .values(status=status).execution_options(synchronize_session=False)).rowcount
+    set_committed_value(device, "status", status if changed else "quarantined")
+
+
 def compute_health(db: Session, device: Device) -> float:
     did = device.device_id
     score = 100.0
@@ -314,8 +325,7 @@ def refresh_device_states(db: Session) -> list[str]:
                 Alert.device_id == d.device_id, Alert.title == OFFLINE_TITLE,
                 Alert.updated_at >= d.last_seen).limit(1))
         if silent and d.status != "offline":
-            if d.status != "quarantined":
-                d.status = "offline"
+            set_status(db, d, "offline")
             went_offline.append(d.device_id)
             raise_alert(db, device_id=d.device_id, severity="warning", category="connectivity",
                         title=OFFLINE_TITLE,

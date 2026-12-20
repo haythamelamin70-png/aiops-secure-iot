@@ -94,7 +94,7 @@ def authenticate(db: Session, *, device_id: str, api_key: str, timestamp: str, n
         record_event(db, device_id or "<missing>", source_ip, False, "unknown_device")
         return AuthResult(False, "unknown_device", None, (
             "critical", "Rogue / unregistered device",
-            f"Telemetry received from unregistered device id '{device_id}' (source {source_ip}). "
+            f"Telemetry received from unregistered device id '{device_id[:64]}' (source {source_ip}). "
             "Possible rogue device or spoofing attempt."))
 
     auth = device.auth

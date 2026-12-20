@@ -22,12 +22,13 @@ from . import tools as T
 
 
 def crewai_available() -> tuple[bool, str]:
+    # Check the key first: importing crewai takes seconds and a lot of memory on a small server.
+    if config.CREW_LLM_MODEL.startswith("anthropic/") and not os.getenv("ANTHROPIC_API_KEY"):
+        return False, "ANTHROPIC_API_KEY not set"
     try:
         import crewai  # noqa: F401
     except Exception as exc:  # pragma: no cover - depends on environment
         return False, f"crewai not importable: {exc}"
-    if config.CREW_LLM_MODEL.startswith("anthropic/") and not os.getenv("ANTHROPIC_API_KEY"):
-        return False, "ANTHROPIC_API_KEY not set"
     return True, "ok"
 
 

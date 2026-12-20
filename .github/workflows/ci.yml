@@ -102,6 +102,13 @@ jobs:
           codes="$(for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' -H "X-Forwarded-For: 1.2.3.$i" http://localhost/api/health; done)"
           echo "faked client addresses: $codes"
           grep -q 429 <<<"$codes"
+      - name: A second deployment applies a changed Caddyfile
+        run: |
+          git checkout -q -b rehearsal
+          sed -i 's/Referrer-Policy no-referrer/&\n\t\tX-Rehearsal yes/' deploy/Caddyfile
+          git -c user.name=ci -c user.email=ci@localhost commit -qam rehearsal
+          sudo /opt/aiops/deploy.sh "$(git rev-parse HEAD)"
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -D - -o /dev/null http://localhost/ | grep -i '^x-rehearsal: yes'
       - name: Back up the database and restore the backup into an empty one
         run: |
           systemctl is-enabled aiops-backup.timer

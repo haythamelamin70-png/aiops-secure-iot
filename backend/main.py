@@ -37,21 +37,26 @@ DASHBOARD = config.BASE_DIR / "dashboard" / "index.html"
 
 
 # --------------------------------------------------------------------------- background loops
+def _housekeeping(purge: bool) -> None:
+    with session_scope() as db:
+        gone = detection.refresh_device_states(db)
+        security.purge_old_nonces(db)
+        detection.resolve_stale_alerts(db)
+        approvals.expire_old(db)
+        if purge and (removed := detection.purge_old_data(db)):
+            log.info("Data retention: removed %d old rows", removed)
+    if gone:
+        log.warning("Devices went offline: %s", gone)
+
+
 async def _housekeeping_loop():
     last_purge = 0.0
     while True:
         try:
-            with session_scope() as db:
-                gone = detection.refresh_device_states(db)
-                security.purge_old_nonces(db)
-                detection.resolve_stale_alerts(db)
-                approvals.expire_old(db)
-                if time.monotonic() - last_purge > 3600 or not last_purge:
-                    last_purge = time.monotonic()
-                    if removed := detection.purge_old_data(db):
-                        log.info("Data retention: removed %d old rows", removed)
-            if gone:
-                log.warning("Devices went offline: %s", gone)
+            purge = not last_purge or time.monotonic() - last_purge > 3600
+            if purge:
+                last_purge = time.monotonic()
+            await asyncio.to_thread(_housekeeping, purge)  # in a thread: no request waits for the database work
         except Exception:
             log.exception("housekeeping failed")
         await asyncio.sleep(15)
@@ -227,6 +232,7 @@ def release_device(device_id: str, request: Request, db: Session = Depends(get_d
     for a in db.scalars(select(Alert).where(Alert.device_id == device_id, Alert.status != "resolved",
                                             Alert.title == approvals.QUARANTINED_TITLE)):
         a.status, a.updated_at = "resolved", utcnow()
+    approvals.close_on_release(db, device_id, decided_from=api_guardrails.client_ip(request))
     db.flush()
     device.health_score = detection.compute_health(db, device)
     db.commit()
@@ -282,8 +288,7 @@ def _ingest_sync(body: bytes, ip: str, device_id: str, api_key: str, ts: str, no
         findings = detection.analyze_reading(db, device, reading)
         device.last_seen = utcnow()
         detection.device_is_back(db, device.device_id)
-        if device.status != "quarantined":
-            device.status = "degraded" if reading.anomaly_flag else "online"
+        detection.set_status(db, device, "degraded" if reading.anomaly_flag else "online")
         device.health_score = detection.compute_health(db, device)
         return {"status": "accepted", "reading_id": reading.id, "anomaly": reading.anomaly_flag,
                 "anomaly_score": reading.anomaly_score, "findings": findings, "health": device.health_score}
