@@ -89,6 +89,15 @@ def decide(db: Session, request_id: int, *, approve: bool, note: str, decided_fr
     return req
 
 
+def close_on_release(db: Session, device_id: str, *, decided_from: str) -> None:
+    """Releasing a device also answers a request that is still waiting for it: the person trusts the device."""
+    db.execute(update(ApprovalRequest).where(
+        ApprovalRequest.device_id == device_id, ApprovalRequest.status == "pending").values(
+        status="rejected", decided_at=utcnow(), decision_note="Closed: the device was released.",
+        decided_from=decided_from).execution_options(synchronize_session=False))
+    _close_waiting_alert(db, device_id)
+
+
 def expire_old(db: Session) -> int:
     """Close requests nobody answered. Expiry never performs the action."""
     if config.APPROVAL_EXPIRE_HOURS <= 0:

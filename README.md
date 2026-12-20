@@ -56,7 +56,7 @@ git push main ─► GitHub Actions ─► build amd64/arm64 ─► OCIR ─► 
 | `tests/` | End-to-end API tests (provisioning, signed telemetry, attacks, agents) |
 | `Dockerfile`, `simulator/Dockerfile` | Backend and simulator images (non-root, health-checked) |
 | `docker-compose.yml` | Local stack: PostgreSQL + backend + simulator |
-| `deploy/` | Production compose file, Caddy reverse proxy, `deploy.sh` used on the OCI VM |
+| `deploy/` | Production compose file, Caddy reverse proxy, `deploy.sh` used on the OCI VM, `backup.sh` (nightly database backup, newest 7 kept in `/opt/aiops/backups`; installed by `deploy.sh` in build mode) |
 | `infra/terraform/` | OCI infrastructure: VCN, subnet, firewall, OCIR repositories, VM with cloud-init |
 | `.github/workflows/` | `ci.yml` (tests, Docker smoke test, rehearsal of the production deployment), `deploy-oci.yml` (after CI: push to OCIR, deploy to VM) |
 

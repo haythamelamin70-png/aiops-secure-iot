@@ -79,14 +79,22 @@ class SimDevice:
     firmware: str
     api_key: str = ""
     secret: str = ""
-    battery: float = field(default_factory=lambda: random.uniform(55, 98))
-    vib_base: float = field(default_factory=lambda: random.uniform(1.2, 2.5))
+    battery: float = field(init=False)
+    vib_base: float = field(init=False)
     frozen: dict | None = None
-    drain_per_hour: float = field(default_factory=lambda: random.uniform(0.2, 0.6))
+    drain_per_hour: float = field(init=False)
     last_t: float = field(default_factory=time.time)
     # Ground-truth anomaly flag for the last reading (simulator side). Kept OUT of the
     # transmitted payload so the backend has to detect anomalies on its own.
     truth: list = field(default_factory=list)
+
+    def __post_init__(self):
+        # The same device always starts with the same normal values. New random ones after every restart
+        # of the simulator looked like faults: false vibration alerts and "battery nearly empty" forecasts.
+        own = random.Random(self.device_id)
+        self.vib_base = own.uniform(1.2, 2.5)
+        self.battery = own.uniform(55, 98)
+        self.drain_per_hour = own.uniform(0.2, 0.6)
 
     def reading(self, tick: int, active: set[str], now: float | None = None) -> dict:
         t = now if now is not None else time.time()

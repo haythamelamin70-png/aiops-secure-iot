@@ -154,7 +154,7 @@ def quarantine_evidence(device_id: str) -> str | None:
         if hits:
             return f"auth failures: {', '.join(hits)}"
         alerts = db.scalars(select(Alert.title).where(
-            Alert.device_id == device_id, Alert.status != "resolved", Alert.severity == "critical",
+            Alert.device_id == device_id, Alert.status == "open", Alert.severity == "critical",
             Alert.category.in_(("security", "firmware")), Alert.updated_at >= since,
             Alert.source.notin_(("crewai-agent", "rule-agent")))).all()
         for title in alerts:

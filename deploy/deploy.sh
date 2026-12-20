@@ -25,9 +25,17 @@ if [[ "$MODE" == "build" ]]; then
   if [[ -n "$REF" ]]; then git -C "$APP" checkout --quiet --detach "$REF"; else git -C "$APP" checkout --quiet --detach origin/main; fi
   TAG="$(git -C "$APP" rev-parse --short HEAD)"
   set_env IMAGE_TAG "$TAG"
-  install -m 755 "$APP/deploy/deploy.sh" /opt/aiops/deploy.sh   # keep this script current
+  if ! cmp -s "$APP/deploy/deploy.sh" /opt/aiops/deploy.sh; then   # continue with the version being deployed
+    install -m 755 "$APP/deploy/deploy.sh" /opt/aiops/deploy.sh
+    exec /opt/aiops/deploy.sh "$(git -C "$APP" rev-parse HEAD)"
+  fi
+  if [[ -f "$APP/deploy/backup.sh" ]]; then
+    install -m 755 "$APP/deploy/backup.sh" /opt/aiops/backup.sh
+    /opt/aiops/backup.sh --install || echo "Nightly backup could not be installed; deploying anyway." >&2
+  fi
   COMPOSE=(docker compose --env-file /opt/aiops/.env -f "$APP/deploy/docker-compose.prod.yml"
            -f "$APP/deploy/docker-compose.build.yml")
+  CADDYFILE="$APP/deploy/Caddyfile"
   IMAGE_TAG="$TAG" "${COMPOSE[@]}" build
   IMAGE_TAG="$TAG" "${COMPOSE[@]}" up -d --remove-orphans
 else
@@ -37,10 +45,18 @@ else
     echo "${OCIR_TOKEN}" | docker login "${IMAGE_REGISTRY%%/*}" -u "${OCIR_USERNAME}" --password-stdin
   fi
   COMPOSE=(docker compose --env-file /opt/aiops/.env -f /opt/aiops/docker-compose.prod.yml)
+  CADDYFILE=/opt/aiops/Caddyfile
   IMAGE_TAG="$TAG" "${COMPOSE[@]}" pull
   IMAGE_TAG="$TAG" "${COMPOSE[@]}" up -d --remove-orphans
 fi
 docker image prune -f >/dev/null
+
+# The proxy keeps the old Caddyfile after an update (the file is replaced, not edited): recreate it then.
+PROXY="$("${COMPOSE[@]}" ps -q proxy || true)"
+if [[ -n "$PROXY" ]] && ! docker exec "$PROXY" cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - "$CADDYFILE"; then
+  echo "The Caddyfile changed: recreating the proxy."
+  IMAGE_TAG="$TAG" "${COMPOSE[@]}" up -d --no-deps --force-recreate proxy
+fi
 
 # Ask the backend itself (its container health check calls /api/health). Going through the proxy
 # would not work reliably once SITE_ADDRESS is a domain name.

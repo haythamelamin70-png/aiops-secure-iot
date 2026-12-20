@@ -1,6 +1,7 @@
 """Regression tests for the problems found in the December 2026 audit (one test per repaired problem)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -21,13 +23,13 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 
-from backend import api_guardrails, config, detection, security  # noqa: E402
+from backend import api_guardrails, config, detection, main, security  # noqa: E402
 from backend.agents import guardrails as G  # noqa: E402
 from backend.agents import tools  # noqa: E402
 from backend.database import session_scope  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.models import Alert, AuthEvent, Base, Device, utcnow  # noqa: E402
-from simulator.sensor_simulator import Simulator  # noqa: E402
+from simulator.sensor_simulator import SimDevice, Simulator  # noqa: E402
 
 ADMIN = {"X-Admin-Token": "test-admin"}
 ROOT = Path(__file__).resolve().parent.parent
@@ -202,3 +204,56 @@ def test_container_does_not_trust_every_proxy_header():
     prod = (ROOT / "deploy" / "docker-compose.prod.yml").read_text(encoding="utf-8")
     backend = prod.split("\n  backend:")[1].split("\n  proxy:")[0]
     assert 'FORWARDED_ALLOW_IPS: "*"' in backend and "ports:" not in backend
+
+
+def test_simulated_devices_start_the_same_after_a_restart():
+    def normal(device_id):
+        d = SimDevice(device_id, "motor_monitor", "Zone D - Loading Dock", 24.0, 50.0, "3.1.0")
+        return d.vib_base, d.battery, d.drain_per_hour
+
+    assert normal("MTR-D01") == normal("MTR-D01") != normal("MTR-D03")
+    for vibration, battery, drain in map(normal, ("MTR-D01", "MTR-D02", "MTR-D03")):
+        assert 1.2 <= vibration <= 2.5 and 55 <= battery <= 98 and 0.2 <= drain <= 0.6
+
+
+def test_colab_notebook_contains_the_current_simulator():
+    cells = json.loads((ROOT / "simulator" / "colab_sensor_simulator.ipynb").read_text(encoding="utf-8"))["cells"]
+    code = (ROOT / "simulator" / "sensor_simulator.py").read_text(encoding="utf-8").strip()
+    assert any("".join(c["source"]).strip().endswith(code) for c in cells)  # else: python simulator/build_notebook.py
+
+
+def test_a_message_in_flight_cannot_undo_a_quarantine(client):
+    find = select(Device).where(Device.device_id == "PWR-E02")
+    with session_scope() as db:
+        db.scalar(find).status = "online"
+    with session_scope() as message:
+        device = message.scalar(find)               # the message is being processed ...
+        with session_scope() as person:
+            person.scalar(find).status = "quarantined"  # ... when somebody approves the quarantine
+        detection.set_status(message, device, "degraded")
+        assert device.status == "quarantined"
+    with session_scope() as db:
+        assert db.scalar(find).status == "quarantined"
+        db.scalar(find).status = "online"
+
+
+def test_housekeeping_does_not_block_the_web_server(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(main, "_housekeeping", lambda purge: seen.append((purge, threading.current_thread())))
+
+    async def one_round():
+        task = asyncio.create_task(main._housekeeping_loop())
+        while not seen:
+            await asyncio.sleep(0.01)
+        task.cancel()
+
+    asyncio.run(asyncio.wait_for(one_round(), 10))
+    assert seen[0][0] is True and seen[0][1] is not threading.main_thread()
+
+
+def test_crewai_is_not_loaded_without_a_key():
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"} | {"AGENT_MODE": "auto"}
+    env["CREW_LLM_MODEL"] = "anthropic/claude-opus-5-5"
+    code = "import sys; from backend.agents.runner import resolve_mode; print(resolve_mode()[0], 'crewai' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, env=env)
+    assert out.stdout.split() == ["rules", "False"], out.stderr

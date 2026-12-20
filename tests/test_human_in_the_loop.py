@@ -192,3 +192,26 @@ def test_secrets_are_masked(client):
         assert creds["api_key"] not in out and creds["signing_secret"] not in out and "sk-ant" not in out
         assert out.count("[secret removed]") == 3
     assert G.clean_text("CLD-C01 firmware 1.9.0") == "CLD-C01 firmware 1.9.0"
+
+
+def test_releasing_a_device_closes_its_waiting_request(client):
+    _attack(client)
+    _ask()
+    (req,) = _waiting(client)
+    with session_scope() as db:  # meanwhile the rule engine quarantined the device (for example: tampering)
+        db.scalar(select(Device).where(Device.device_id == DEVICE)).status = "quarantined"
+    assert client.post(f"/api/v1/devices/{DEVICE}/release", headers=ADMIN).status_code == 200
+    assert not _waiting(client) and approvals.WAITING_TITLE not in _open_titles()
+    assert client.post(f"/api/approvals/{req['id']}/approve", headers=ADMIN).status_code == 409
+    assert _status(client) != "quarantined" and "no evidence" in _ask()
+
+
+def test_acknowledging_an_old_alert_is_not_new_evidence(client):
+    with session_scope() as db:
+        alert = detection.raise_alert(db, device_id=DEVICE, severity="critical", category="security",
+                                      title="Physical tamper detected", message="m")
+        db.flush()
+        alert_id = alert.id
+    assert G.quarantine_evidence(DEVICE)
+    assert client.post(f"/api/alerts/{alert_id}/ack", headers=ADMIN).status_code == 200
+    assert G.quarantine_evidence(DEVICE) is None
