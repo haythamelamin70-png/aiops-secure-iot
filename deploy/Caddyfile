@@ -8,3 +8,8 @@
 	}
 	reverse_proxy backend:8000
 }
+
+# The old address (REDIRECT_FROM, set by enable-https.sh) leads to the HTTPS one.
+{$REDIRECT_FROM:http://redirect.invalid} {
+	redir https://{$SITE_ADDRESS::80}{uri}
+}

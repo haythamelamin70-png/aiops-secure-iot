@@ -122,6 +122,27 @@ jobs:
           sudo docker exec "$DB" sh -c 'createdb -U "$POSTGRES_USER" restored'
           sudo cat "/opt/aiops/backups/daily-$(date -u +%F).dump" | sudo docker exec -i "$DB" sh -c 'pg_restore --exit-on-error -U "$POSTGRES_USER" -d restored'
           test "$(sudo docker exec "$DB" sh -c 'psql -U "$POSTGRES_USER" -d restored -Atc "select count(*) from devices"')" = 12
+      - name: Turn on HTTPS, and go back when no certificate can be had
+        run: |
+          grep_env() { sudo grep -E '^(SITE_ADDRESS|REDIRECT_FROM)=' /opt/aiops/.env; }
+          if sudo HTTPS_TRIES=2 bash deploy/enable-https.sh aiops.invalid 127.0.0.1; then echo "must fail"; exit 1; fi
+          test "$(grep_env)" = "SITE_ADDRESS=:80"
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1/
+          CA=/opt/aiops/caddy/caddy/pki/authorities/local/root.crt   # Caddy signs "localhost" itself
+          sudo CURL_CA_BUNDLE=$CA bash deploy/enable-https.sh localhost 127.0.0.1
+          sudo curl -fsS --cacert $CA -o /dev/null https://localhost/
+          curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://127.0.0.1/x | tee /dev/stderr | grep -qx '302 https://localhost/x'
+          test -z "$(sudo find /opt/aiops -maxdepth 1 -name '.env.before-https.*')"
+      - name: Private dashboard
+        run: |
+          echo REQUIRE_AUTH_FOR_READS=true | sudo tee -a /opt/aiops/.env > /dev/null
+          sudo /opt/aiops/deploy.sh "$(git rev-parse HEAD)"
+          sleep 61   # the read limit of this rehearsal is 20 a minute
+          TOKEN="$(sudo sed -n 's/^ADMIN_TOKEN=//p' /opt/aiops/.env)"
+          echo "::add-mask::$TOKEN"
+          code() { sudo curl -s --cacert /opt/aiops/caddy/caddy/pki/authorities/local/root.crt -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(code https://localhost/api/devices)" = 401
+          test "$(code -H "X-Admin-Token: $TOKEN" https://localhost/api/devices)" = 200
       - name: Logs on failure
         if: failure()
         run: for c in $(sudo docker ps -aq); do sudo docker logs --tail=80 "$c"; done

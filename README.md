@@ -56,7 +56,7 @@ git push main ─► GitHub Actions ─► build amd64/arm64 ─► OCIR ─► 
 | `tests/` | End-to-end API tests (provisioning, signed telemetry, attacks, agents) |
 | `Dockerfile`, `simulator/Dockerfile` | Backend and simulator images (non-root, health-checked) |
 | `docker-compose.yml` | Local stack: PostgreSQL + backend + simulator |
-| `deploy/` | Production compose file, Caddy reverse proxy, `deploy.sh` used on the OCI VM, `backup.sh` (nightly database backup, newest 7 kept in `/opt/aiops/backups`; installed by `deploy.sh` in build mode) |
+| `deploy/` | Production compose file, Caddy reverse proxy, `deploy.sh` used on the OCI VM, `backup.sh` (nightly database backup, newest 7 kept in `/opt/aiops/backups`; installed by `deploy.sh` in build mode), `enable-https.sh`, `copy-backup.ps1` (copies the newest backup to a Windows computer) |
 | `infra/terraform/` | OCI infrastructure: VCN, subnet, firewall, OCIR repositories, VM with cloud-init |
 | `.github/workflows/` | `ci.yml` (tests, Docker smoke test, rehearsal of the production deployment), `deploy-oci.yml` (after CI: push to OCIR, deploy to VM) |
 
@@ -110,7 +110,9 @@ for `/api/health`. The first boot of the VM happens before any image exists, so 
 workflow once (Actions → Deploy to OCI → Run workflow) after setting the secrets.
 Optional secret `OCI_VM_HOST_KEY`: the VM's public host key (`cat /etc/ssh/ssh_host_ed25519_key.pub`, first two words),
 so the workflow only ever connects to your VM.
-For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a certificate automatically).
+For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a certificate automatically). On a running VM in build mode use
+`sudo /opt/aiops/app/deploy/enable-https.sh <name> [<old address>]`: it restores the old settings if no certificate arrives. No domain?
+`203-0-113-7.sslip.io` is a free name for the address 203.0.113.7.
 
 ### Alternative: create the VM in the OCI console (no Terraform, no registry)
 
@@ -209,6 +211,8 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
 * **Dashboard access**: reads are open by default for local use. Set `REQUIRE_AUTH_FOR_READS=true` when the dashboard is
   reachable from the internet; the dashboard then needs the admin token to show anything.
 * **Retention**: `DATA_RETENTION_DAYS` deletes old readings, auth events and agent runs (default 0 = keep everything).
+* **Backups off the server**: `powershell -ExecutionPolicy Bypass -File deploy\copy-backup.ps1 -Server ubuntu@<address>` copies and checks
+  the newest nightly backup. It contains device credentials, so keep the copies private.
 * **Alert hygiene**: an open alert counts its repeats instead of being created again; "Device offline" closes when the
   device returns; after 10 unregistered device ids the rest share one alert. Non-security warnings that have not recurred for `ALERT_AUTO_RESOLVE_HOURS` (24) close themselves;
   critical, security and firmware alerts always wait for a person.
