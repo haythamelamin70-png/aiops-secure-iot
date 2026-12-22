@@ -71,6 +71,7 @@ services:
     environment:
       # ":80" serves plain HTTP on the public IP; set SITE_ADDRESS=iot.example.com for automatic HTTPS.
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      REDIRECT_FROM: ${REDIRECT_FROM:-http://redirect.invalid}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - /opt/aiops/caddy:/data
