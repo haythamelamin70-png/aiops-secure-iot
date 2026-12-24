@@ -10,6 +10,8 @@ import os
 import secrets
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{tempfile.mkdtemp()}/test.db".replace("\\", "/"))
 os.environ["ADMIN_TOKEN"] = "test-admin"
@@ -19,6 +21,8 @@ os.environ["AGENT_INTERVAL_SECONDS"] = "0"
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from backend import config  # noqa: E402
+from backend.agents import runner  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.security import sign  # noqa: E402
 
@@ -100,3 +104,36 @@ def test_agents_run_and_report(client):
     assert run["status"] != "failed", run.get("error")
     assert client.get("/api/agents/runs?limit=1").json()[0]["id"] == run["id"]
     assert isinstance(client.get("/api/recommendations").json(), list)
+
+
+def test_background_agent_run_reuses_the_same_slot_and_read_policy(client, monkeypatch):
+    started, resume = Event(), Event()
+    run_crew = runner.run_rule_crew
+
+    def paused_crew():
+        started.set()
+        assert resume.wait(timeout=10)
+        return run_crew()
+
+    monkeypatch.setattr(runner, "run_rule_crew", paused_crew)
+    monkeypatch.setattr(config, "REQUIRE_AUTH_FOR_READS", True)
+    with ThreadPoolExecutor() as executor:
+        response = executor.submit(client.post, "/api/agents/run?wait=false", headers=ADMIN)
+        try:
+            assert started.wait(timeout=10)
+            current = client.get("/api/agents/runs?limit=1", headers=ADMIN).json()[0]
+            path = f"/api/agents/runs/{current['id']}"
+            assert client.get(path).status_code == 401
+            assert client.get(path, headers=ADMIN).json()["status"] == "running"
+            assert client.post("/api/agents/run?wait=false", headers=ADMIN).status_code == 409
+            assert client.post("/api/agents/run", headers=ADMIN).status_code == 409
+        finally:
+            resume.set()
+        accepted = response.result(timeout=10)
+
+    assert accepted.status_code == 202
+    assert accepted.headers["Location"] == accepted.json()["status_url"] == path
+    finished = client.get(path, headers=ADMIN).json()
+    assert finished["status"] == "completed", finished["error"]
+    assert finished["report"]["summary"]
+    assert client.get("/api/agents/runs/2147483647", headers=ADMIN).status_code == 404

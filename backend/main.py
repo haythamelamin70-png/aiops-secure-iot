@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from . import api_guardrails, approvals, config, detection, security
 from .agents.guardrails import QUARANTINE_RELEASED, clean_text
-from .agents.runner import close_interrupted_runs, resolve_mode, run_agents
+from .agents.runner import claim_run, close_interrupted_runs, finish_run, resolve_mode, run_agents
 from .database import engine, get_db, session_scope
 from .models import (
     AgentRun, Alert, ApprovalRequest, AuthEvent, AuthStatus, Device, FirmwareVersion, MaintenanceRecommendation,
@@ -517,8 +517,27 @@ def agent_runs(limit: int = Query(10, ge=1, le=100), db: Session = Depends(get_d
     return [_run_dict(r) for r in db.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)).all()]
 
 
-@app.post("/api/agents/run", dependencies=[Depends(require_admin)], tags=["agents"])
-async def trigger_agents():
+@app.get("/api/agents/runs/{run_id}", dependencies=READ, tags=["agents"], name="agent_run_status")
+def agent_run_status(run_id: RowId, db: Session = Depends(get_db)):
+    run = db.get(AgentRun, run_id)
+    if run is None:
+        raise HTTPException(404, "Agent run not found.")
+    return _run_dict(run)
+
+
+@app.post("/api/agents/run", dependencies=[Depends(require_admin)], tags=["agents"],
+          responses={202: {"description": "Agent run accepted. Check the status URL for the report."}})
+async def trigger_agents(request: Request, background_tasks: BackgroundTasks,
+                         wait: bool = Query(True, description="Wait for the completed report.")):
+    if not wait:
+        run = await asyncio.to_thread(claim_run, "manual")
+        if run is None:
+            raise HTTPException(409, "An agent run is already in progress.")
+        background_tasks.add_task(finish_run, *run)
+        run_id, mode = run
+        status_url = request.app.url_path_for("agent_run_status", run_id=run_id)
+        return JSONResponse(status_code=202, headers={"Location": status_url},
+                            content={"id": run_id, "mode": mode, "status": "running", "status_url": status_url})
     run_id = await asyncio.to_thread(run_agents, "manual")
     if run_id is None:
         raise HTTPException(409, "An agent run is already in progress.")

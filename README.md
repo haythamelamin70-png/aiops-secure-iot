@@ -65,7 +65,7 @@ git push main ─► GitHub Actions ─► build amd64/arm64 ─► OCIR ─► 
 Needs Docker Desktop (Windows: WSL 2 backend).
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 ```powershell
@@ -76,6 +76,11 @@ This starts PostgreSQL, the backend (dashboard on http://localhost:8000) and one
 (~3.5 min, all fault and attack scenarios). Replay the scenarios with `docker compose run --rm simulator`.
 Set `ANTHROPIC_API_KEY` in `.env` to switch the agents from rule-based to CrewAI + Claude.
 Wipe the database with `docker compose down -v`.
+
+For a demo, wait for device readings and alerts, enter the configured `ADMIN_TOKEN` in the dashboard, and
+click **Run AI agents**. The incident report appears in **Agent report** when the run finishes. The demo
+works with `AGENT_MODE=rules` and no external model credentials. For a manual live CrewAI demo, set
+`AGENT_MODE=crewai`, `AGENT_INTERVAL_SECONDS=0`, and `ANTHROPIC_API_KEY` in the backend environment.
 
 ## Deploy to Oracle Cloud (OCI)
 
@@ -110,6 +115,8 @@ for `/api/health`. The first boot of the VM happens before any image exists, so 
 workflow once (Actions → Deploy to OCI → Run workflow) after setting the secrets.
 Optional secret `OCI_VM_HOST_KEY`: the VM's public host key (`cat /etc/ssh/ssh_host_ed25519_key.pub`, first two words),
 so the workflow only ever connects to your VM.
+Optional repository variable `OCI_HEALTH_URL`: the full public HTTPS URL ending in `/api/health`.
+The deploy workflow verifies the health response and confirms the database is PostgreSQL.
 For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a certificate automatically). On a running VM in build mode use
 `sudo /opt/aiops/app/deploy/enable-https.sh <name> [<old address>]`: it restores the old settings if no certificate arrives. No domain?
 `203-0-113-7.sslip.io` is a free name for the address 203.0.113.7.
@@ -164,11 +171,14 @@ To start again from an empty database: `python -m backend.seed --reset`.
 
 ### Running the simulator in Google Colab
 
-1. Start the backend as above, then expose it publicly, e.g. `cloudflared tunnel --url http://localhost:8000`
-   (or `ngrok http 8000`).
+1. Use a dedicated demo backend. Set a unique `ADMIN_TOKEN` and `REQUIRE_AUTH_FOR_READS=true` before exposing it.
+   Start the backend and open an HTTPS tunnel, for example `cloudflared tunnel --url http://localhost:8000`
+   (or `ngrok http 8000`). A deployed backend with an HTTPS URL also works.
 2. Upload `simulator/colab_sensor_simulator.ipynb` to Colab (File → Upload notebook).
-3. Set `BASE_URL` to the tunnel URL and `ADMIN_TOKEN` to your token, then run all cells.
-   Section 3 also explores the simulated data offline and exports `sample_sensor_data.csv`.
+3. Set `BASE_URL` to the HTTPS URL, then run the cells and enter the admin token when prompted. Provisioning
+   rotates the simulated devices' credentials. Section 3 can run offline and exports `sample_sensor_data.csv`.
+4. The final cell starts an agent cycle and retrieves its incident report. Check the run mode in the output.
+   Use `AGENT_MODE=crewai` and set `ANTHROPIC_API_KEY` on the backend when demonstrating live CrewAI analysis.
 
 After changing `sensor_simulator.py`, regenerate the notebook with `python simulator/build_notebook.py`.
 
@@ -315,6 +325,11 @@ Devices ENV-B02, CLD-C03 and PWR-E02 also start on firmware with known (fictiona
 | POST | `/api/v1/telemetry` | device (API key + HMAC) |
 | GET | `/api/summary`, `/api/devices`, `/api/devices/{id}`, `/api/readings`, `/api/timeseries` | - |
 | GET | `/api/alerts`, `/api/recommendations`, `/api/firmware`, `/api/auth`, `/api/agents/runs` | - |
+| GET | `/api/agents/runs/{id}` | - |
 | POST | `/api/alerts/{id}/ack\|resolve\|reopen`, `/api/recommendations/{id}/schedule\|done\|reopen`, `/api/agents/run` | admin |
 
 `-` means open, unless `REQUIRE_AUTH_FOR_READS=true` (then admin). `/api/health` is always open.
+
+Use `POST /api/agents/run?wait=false` for a background run. The `202 Accepted` response includes a run ID and
+status URL. Poll it until the status is `completed` or `failed`. A `409 Conflict` means another cycle is already
+running. `POST /api/agents/run` returns the finished report in the original request.

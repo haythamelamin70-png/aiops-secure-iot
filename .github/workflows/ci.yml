@@ -61,14 +61,36 @@ jobs:
           SIM_TICKS: "30"
           SIM_INTERVAL: "0.5"
           AGENT_MODE: rules
+          AGENT_INTERVAL_SECONDS: "0"
         run: docker compose up -d --build --wait db backend
       - name: Smoke test
         run: |
           curl -fsS http://localhost:8000/api/health
           docker compose exec -T backend python -c 'import crewai; print("CrewAI loads:", crewai.__version__)'
           docker compose run --rm -e SIM_TICKS=30 -e SIM_INTERVAL=0.5 simulator --quiet
-          curl -fsS -X POST -H "X-Admin-Token: change-me-admin-token" http://localhost:8000/api/agents/run \
-            | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['mode'], r['report']['risk_level']); assert r['status']!='failed'"
+          python3 - <<'PY'
+          import json
+          import time
+          from urllib.request import Request, urlopen
+
+          base = "http://localhost:8000"
+          admin = {"X-Admin-Token": "change-me-admin-token"}
+          start = Request(base + "/api/agents/run?wait=false", headers=admin, method="POST")
+          with urlopen(start, timeout=5) as response:
+              assert response.status == 202
+              accepted = json.load(response)
+              status_url = response.headers["Location"]
+          assert status_url == f"/api/agents/runs/{accepted['id']}"
+          for _ in range(30):
+              with urlopen(Request(base + status_url, headers=admin), timeout=5) as response:
+                  run = json.load(response)
+              if run["status"] != "running":
+                  break
+              time.sleep(1)
+          assert run["status"] == "completed", run
+          assert run["mode"] == "rules" and run["report"]["summary"]
+          print(run["mode"], run["report"]["risk_level"])
+          PY
           test "$(curl -fsS 'http://localhost:8000/api/readings?limit=5' | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" -gt 0
       - name: Logs on failure
         if: failure()

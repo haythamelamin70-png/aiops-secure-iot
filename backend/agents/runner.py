@@ -58,6 +58,15 @@ def close_interrupted_runs() -> int:
 
 def run_agents(trigger: str = "manual") -> int | None:
     """Run one agent cycle. Returns the AgentRun id, or None if a run is already in progress."""
+    run = claim_run(trigger)
+    if run is None:
+        return None
+    finish_run(*run)
+    return run[0]
+
+
+def claim_run(trigger: str) -> tuple[int, str] | None:
+    """Reserve the single agent slot and commit the running record before returning its ID."""
     if not _lock.acquire(blocking=False):
         return None
     try:
@@ -67,6 +76,15 @@ def run_agents(trigger: str = "manual") -> int | None:
             db.add(run)
             db.flush()
             run_id = run.id
+        return run_id, mode
+    except BaseException:
+        _lock.release()
+        raise
+
+
+def finish_run(run_id: int, mode: str) -> None:
+    """Execute a claimed run and release its slot once the report has been stored."""
+    try:
         guardrails.start_run()
         events: list[dict] = []
         try:
@@ -100,6 +118,5 @@ def run_agents(trigger: str = "manual") -> int | None:
             run.risk_level = str(report.get("risk_level", ""))
             run.summary = str(report.get("summary", run.summary))
             run.report = json.dumps(report, default=str)
-        return run_id
     finally:
         _lock.release()

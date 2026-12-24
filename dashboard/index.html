@@ -243,6 +243,7 @@ const healthWord = h => h >= 80 ? "good" : h >= 50 ? "fair" : "poor";
 
 let devices = [];
 let alertStatus = "open";
+let submittingRun = false;
 
 // ---------------------------------------------------------------- KPIs
 function renderKpis(s) {
@@ -464,6 +465,9 @@ async function renderApprovals() {
 async function renderAgentReport() {
   const runs = await get("/api/agents/runs?limit=1");
   const el = document.getElementById("agent-report");
+  const button = document.getElementById("run-agents");
+  button.disabled = submittingRun || runs[0]?.status === "running";
+  button.textContent = button.disabled ? "Agents working…" : "Run AI agents";
   if (!runs.length) return;
   const run = runs[0], r = run.report || {};
   const riskCls = {critical: "sev-critical", high: "st-serious", medium: "sev-warning", low: "st-good"}[r.risk_level] || "st-muted";
@@ -484,9 +488,16 @@ async function renderAgentReport() {
 
 // ---------------------------------------------------------------- wiring
 document.getElementById("run-agents").onclick = async ev => {
+  submittingRun = true;
   const b = ev.target; b.disabled = true; b.textContent = "Agents working…";
-  try { await post("/api/agents/run"); } catch (e) { alert("Agent run failed: " + e.message); }
-  b.disabled = false; b.textContent = "Run AI agents"; refresh();
+  try { await post("/api/agents/run?wait=false"); }
+  catch (e) {
+    alert("Could not start agent run: " + e.message);
+    b.disabled = false; b.textContent = "Run AI agents";
+  } finally {
+    submittingRun = false;
+    refresh();
+  }
 };
 document.querySelectorAll("#alert-tabs button").forEach(b => b.onclick = () => {
   alertStatus = b.dataset.s; document.querySelectorAll("#alert-tabs button").forEach(x => x.classList.toggle("active", x === b)); renderAlerts();
