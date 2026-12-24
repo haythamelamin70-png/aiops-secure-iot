@@ -18,6 +18,7 @@ set_env() {
 
 # Deploy the version that is already running: only the settings change.
 VERSION="$(sed -n 's/^IMAGE_TAG=//p' .env)"
+HTTPS_PORT="$(sed -n 's/^PROXY_HTTPS_PORT=//p' .env)"
 SAVED="$(mktemp /opt/aiops/.env.before-https.XXXXXX)"
 trap 'rm -f "$SAVED"' EXIT
 cp -p .env "$SAVED"
@@ -37,7 +38,7 @@ if [[ -n "$OLD" ]]; then set_env REDIRECT_FROM "http://$OLD"; fi
 
 # curl checks the certificate like a browser does.
 for _ in $(seq 1 "$TRIES"); do
-  if curl -fsS -m 5 -o /dev/null --resolve "$NAME:443:127.0.0.1" "https://$NAME/" 2>/dev/null; then
+  if curl -fsS -m 5 -o /dev/null --connect-to "$NAME:443:127.0.0.1:${HTTPS_PORT:-443}" "https://$NAME/" 2>/dev/null; then
     echo "HTTPS works: https://$NAME/"
     exit 0
   fi

@@ -114,14 +114,15 @@ jobs:
           sudo git clone --quiet "$GITHUB_WORKSPACE" /opt/aiops/app
           printf '%s\n' DEPLOY_MODE=build IMAGE_REGISTRY=local IMAGE_TAG=latest SITE_ADDRESS=:80 AGENT_MODE=rules \
             "POSTGRES_PASSWORD=$(openssl rand -hex 24)" "ADMIN_TOKEN=$(openssl rand -hex 24)" \
-            RATE_LIMIT_READ_PER_MIN=20 | sudo install -m 600 /dev/stdin /opt/aiops/.env
+            PROXY_HTTP_PORT=18080 PROXY_HTTPS_PORT=18443 RATE_LIMIT_READ_PER_MIN=20 \
+            | sudo install -m 600 /dev/stdin /opt/aiops/.env
           sudo bash deploy/deploy.sh "$(git rev-parse HEAD)"
       - name: Check the running stack
         run: |
-          curl -fsS http://localhost/api/health
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/docs)" = 404
+          curl -fsS http://localhost:18080/api/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:18080/docs)" = 404
           if curl -s --max-time 3 http://localhost:8000/api/health; then echo "backend port is exposed"; exit 1; fi
-          codes="$(for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' -H "X-Forwarded-For: 1.2.3.$i" http://localhost/api/health; done)"
+          codes="$(for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' -H "X-Forwarded-For: 1.2.3.$i" http://localhost:18080/api/health; done)"
           echo "faked client addresses: $codes"
           grep -q 429 <<<"$codes"
       - name: A second deployment applies a changed Caddyfile
@@ -130,7 +131,7 @@ jobs:
           sed -i 's/Referrer-Policy no-referrer/&\n\t\tX-Rehearsal yes/' deploy/Caddyfile
           git -c user.name=ci -c user.email=ci@localhost commit -qam rehearsal
           sudo /opt/aiops/deploy.sh "$(git rev-parse HEAD)"
-          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -D - -o /dev/null http://localhost/ | grep -i '^x-rehearsal: yes'
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -D - -o /dev/null http://localhost:18080/ | grep -i '^x-rehearsal: yes'
       - name: Back up the database and restore the backup into an empty one
         run: |
           systemctl is-enabled aiops-backup.timer
@@ -149,11 +150,12 @@ jobs:
           grep_env() { sudo grep -E '^(SITE_ADDRESS|REDIRECT_FROM)=' /opt/aiops/.env; }
           if sudo HTTPS_TRIES=2 bash deploy/enable-https.sh aiops.invalid 127.0.0.1; then echo "must fail"; exit 1; fi
           test "$(grep_env)" = "SITE_ADDRESS=:80"
-          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1/
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1:18080/
           CA=/opt/aiops/caddy/caddy/pki/authorities/local/root.crt   # Caddy signs "localhost" itself
           sudo CURL_CA_BUNDLE=$CA bash deploy/enable-https.sh localhost 127.0.0.1
-          sudo curl -fsS --cacert $CA -o /dev/null https://localhost/
-          curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://127.0.0.1/x | tee /dev/stderr | grep -qx '302 https://localhost/x'
+          sudo curl -fsS --cacert "$CA" --connect-to localhost:443:127.0.0.1:18443 -o /dev/null https://localhost/
+          curl -sS --connect-to 127.0.0.1:80:127.0.0.1:18080 -o /dev/null -w '%{http_code} %{redirect_url}\n' http://127.0.0.1/x \
+            | tee /dev/stderr | grep -qx '302 https://localhost/x'
           test -z "$(sudo find /opt/aiops -maxdepth 1 -name '.env.before-https.*')"
       - name: Private dashboard
         run: |
@@ -162,7 +164,10 @@ jobs:
           sleep 61   # the read limit of this rehearsal is 20 a minute
           TOKEN="$(sudo sed -n 's/^ADMIN_TOKEN=//p' /opt/aiops/.env)"
           echo "::add-mask::$TOKEN"
-          code() { sudo curl -s --cacert /opt/aiops/caddy/caddy/pki/authorities/local/root.crt -o /dev/null -w '%{http_code}' "$@"; }
+          code() {
+            sudo curl -s --cacert /opt/aiops/caddy/caddy/pki/authorities/local/root.crt \
+              --connect-to localhost:443:127.0.0.1:18443 -o /dev/null -w '%{http_code}' "$@"
+          }
           test "$(code https://localhost/api/devices)" = 401
           test "$(code -H "X-Admin-Token: $TOKEN" https://localhost/api/devices)" = 200
       - name: Logs on failure
