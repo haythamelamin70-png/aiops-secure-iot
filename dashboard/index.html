@@ -202,10 +202,15 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
 const API = location.origin.startsWith("http") ? location.origin : "http://localhost:8000";
 document.getElementById("api-base").textContent = API;
 const tokenInput = document.getElementById("admin-token");
-tokenInput.value = localStorage.getItem("aiops-admin-token") || "";
+try { localStorage.removeItem("aiops-admin-token"); } catch (_) { /* storage unavailable */ }
+const insecurePublic = location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+if (insecurePublic) {
+  tokenInput.disabled = true;
+  tokenInput.placeholder = "HTTPS required";
+}
 let needToken = false;  // set when the API asks for a token, so polling does not trip the brute-force lockout
 tokenInput.addEventListener("change", () => {
-  localStorage.setItem("aiops-admin-token", tokenInput.value); needToken = false; refresh();
+  needToken = false; refresh();
 });
 
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -222,6 +227,7 @@ async function get(path) {
   return r.json();
 }
 async function post(path, data) {
+  if (insecurePublic) throw new Error("Open the secure HTTPS address first.");
   const r = await fetch(API + path, {method: "POST",
     headers: {"X-Admin-Token": tokenInput.value, ...(data ? {"Content-Type": "application/json"} : {})},
     body: data && JSON.stringify(data)});
@@ -397,7 +403,7 @@ async function renderSecurity() {
 
 function renderDevices() {
   document.getElementById("devices-table").innerHTML = `<tr><th>Device</th><th>Zone</th><th>Status</th><th class="num">Temp</th><th class="num">RH</th><th class="num">Battery</th><th>Last seen</th><th></th></tr>` +
-    devices.map(d => { const l = d.latest || {};
+    devices.map(d => { const l = d.status === "quarantined" ? {} : (d.latest || {});
       return `<tr><td><b>${esc(d.device_id)}</b><div class="muted">${esc(d.name)}</div></td><td>${esc(d.zone)}</td><td>${statusBadge(d.status)}</td>
         <td class="num">${l.temperature_c ?? "—"}</td><td class="num">${l.humidity_pct ?? "—"}</td>
         <td class="num">${l.battery_pct != null ? l.battery_pct.toFixed(0) + "%" : d.type === "power_monitor" ? "mains" : "—"}</td><td class="muted">${ago(d.last_seen)}</td>

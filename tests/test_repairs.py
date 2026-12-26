@@ -53,7 +53,7 @@ def _register(client, device_id, **extra):
 
 
 def _send(client, creds, api_key=None):
-    body = json.dumps({"device_id": creds["device_id"]}).encode()
+    body = json.dumps({"device_id": creds["device_id"], "temperature_c": 21, "current_a": 3}).encode()
     ts, nonce = str(time.time()), secrets.token_hex(12)
     return client.post("/api/v1/telemetry", content=body, headers={
         "X-Device-Id": creds["device_id"], "X-API-Key": api_key or creds["api_key"], "X-Timestamp": ts,

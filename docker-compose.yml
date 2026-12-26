@@ -28,6 +28,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-aiops}:${POSTGRES_PASSWORD:-aiops-local-password}@db:5432/${POSTGRES_DB:-aiops_iot}
+      SIGNING_KEY_ENCRYPTION_KEY:
       ADMIN_TOKEN: ${ADMIN_TOKEN:-change-me-admin-token}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CREW_LLM_MODEL: ${CREW_LLM_MODEL:-anthropic/claude-opus-5-5}
@@ -59,7 +60,7 @@ services:
       KEY_TTL_DAYS:
       OFFLINE_AFTER_SECONDS:
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
 
   simulator:
     build: ./simulator

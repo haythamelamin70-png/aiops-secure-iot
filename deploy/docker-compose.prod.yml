@@ -33,6 +33,7 @@ services:
       APP_ENV: production            # refuses weak ADMIN_TOKEN, hides /docs
       CORS_ORIGINS: ${CORS_ORIGINS:-}  # dashboard is same-origin; empty = no cross-origin access
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      SIGNING_KEY_ENCRYPTION_KEY: ${SIGNING_KEY_ENCRYPTION_KEY:?set SIGNING_KEY_ENCRYPTION_KEY}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CREW_LLM_MODEL: ${CREW_LLM_MODEL:-anthropic/claude-opus-5-5}
       AGENT_MODE: ${AGENT_MODE:-auto}

@@ -8,7 +8,7 @@ import hashlib
 import sys
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 
 from .database import Base, engine, session_scope
 from .models import Device, FirmwareVersion
@@ -51,6 +51,13 @@ def init_db(reset: bool = False) -> None:
     if reset:
         Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    # Add the trust flag to existing installations without dropping any data.
+    with engine.begin() as conn:
+        if "trusted" not in {c["name"] for c in inspect(conn).get_columns("sensor_readings")}:
+            conn.execute(text("ALTER TABLE sensor_readings ADD COLUMN trusted BOOLEAN NOT NULL DEFAULT TRUE"))
+            # Historical provenance is unknown: mark current quarantines conservatively.
+            conn.execute(text("UPDATE sensor_readings SET trusted = FALSE WHERE device_id IN "
+                              "(SELECT device_id FROM devices WHERE status = 'quarantined')"))
     with session_scope() as db:
         if not db.scalar(select(FirmwareVersion).limit(1)):
             for t, v, rel, latest, appr, vuln, cves, notes in FIRMWARE:

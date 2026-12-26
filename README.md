@@ -79,13 +79,15 @@ Wipe the database with `docker compose down -v`.
 
 ## Deploy to Oracle Cloud (OCI)
 
+**Start with [the secure first-deployment checklist](docs/SECURE_DEPLOYMENT.md)** before creating a server or enabling automation.
+
 One-time setup (needs the [OCI CLI config](https://docs.oracle.com/en-us/iaas/Content/API/Concepts/apisigningkey.htm)
 in `~/.oci/config` and Terraform ≥ 1.5):
 
 1. In the OCI console create an **auth token** (Profile → Auth tokens); it is the OCIR password.
 2. Create a deploy key pair: `ssh-keygen -t ed25519 -f aiops_deploy -N '""'`.
 3. `cd infra/terraform`, copy `terraform.tfvars.example` to `terraform.tfvars` and fill it in
-   (region, compartment OCID, contents of `aiops_deploy.pub`, OCIR username + token, optional Anthropic key).
+   (region, compartment OCID, restricted admin IPv4 CIDR, contents of `aiops_deploy.pub`, OCIR username + token, optional Anthropic key).
 4. `terraform init` then `terraform apply`. This creates the VCN, public subnet, security list (22/80/443),
    two private OCIR repositories and an Ubuntu 24.04 VM (default `VM.Standard.A1.Flex`, 2 OCPU / 12 GB,
    Always Free eligible). cloud-init installs Docker, opens ports 80/443 in the host firewall and writes
@@ -108,7 +110,7 @@ Every push to `main` then runs CI and, only if CI passes, builds `linux/amd64` +
 pushes them to OCIR, copies `deploy/` to the VM and runs `deploy.sh <sha>`, which pulls, restarts and waits
 for `/api/health`. The first boot of the VM happens before any image exists, so run the **Deploy to OCI**
 workflow once (Actions → Deploy to OCI → Run workflow) after setting the secrets.
-Optional secret `OCI_VM_HOST_KEY`: the VM's public host key (`cat /etc/ssh/ssh_host_ed25519_key.pub`, first two words),
+Required secret `OCI_VM_HOST_KEY`: the VM's public host key (`cat /etc/ssh/ssh_host_ed25519_key.pub`, first two words),
 so the workflow only ever connects to your VM.
 For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a certificate automatically). On a running VM in build mode use
 `sudo /opt/aiops/app/deploy/enable-https.sh <name> [<old address>]`: it restores the old settings if no certificate arrives. No domain?
@@ -121,12 +123,12 @@ For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a ce
    shape **VM.Standard.A1.Flex** (2 OCPU / 12 GB), a public subnet with **Assign a public IPv4 address**, paste the
    contents of `aiops_oci.pub` as the SSH key, and under *Advanced options → Management* paste
    [`deploy/cloud-init-console.yaml`](deploy/cloud-init-console.yaml) as the cloud-init script.
-3. In the VCN's default security list add ingress rules for TCP **80** and **443** from `0.0.0.0/0`.
-4. Wait about 10 minutes (the VM builds the images), then open `http://<public-ip>`.
+3. In the VCN's security list restrict TCP **22** to your trusted public IPv4 address or network. Add TCP **80** and **443** from `0.0.0.0/0`. Keep automated deployment off until the server and its SSH host key are verified.
+4. Wait for the VM to build the images. The initial HTTP address is only a setup page and health check. Enable HTTPS with the command above before entering a token.
    Admin token: `ssh -i $HOME\.ssh\aiops_oci ubuntu@<public-ip> "sudo grep ADMIN_TOKEN /opt/aiops/.env"`.
    Progress: `sudo tail -f /var/log/aiops-bootstrap.log`.
 5. Optional CrewAI + Claude: add `ANTHROPIC_API_KEY=` in `/opt/aiops/.env` (with `sudo`), then `sudo /opt/aiops/deploy.sh`.
-6. Continuous deployment: add secrets `OCI_VM_HOST` and `OCI_VM_SSH_KEY` and variables `OCI_DEPLOY_ENABLED=true`,
+6. Continuous deployment: add secrets `OCI_VM_HOST`, `OCI_VM_SSH_KEY` and `OCI_VM_HOST_KEY` and variables `OCI_DEPLOY_ENABLED=true`,
    `OCI_DEPLOY_MODE=build`. Each push to `main` that passes CI then checks out that commit on the VM, rebuilds and restarts.
 
 ## Run without Docker (Windows / PowerShell)
@@ -180,7 +182,7 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
 | Table | Contents |
 |---|---|
 | `devices` | Device registry: type, zone, location, model, safe operating envelope, status, health score, current firmware |
-| `sensor_readings` | Environmental + electrical readings (temperature, humidity, battery %/V, supply V, current, vibration, RSSI, board temp), tamper flag, error code, **anomaly flag / score / reasons** |
+| `sensor_readings` | Environmental + electrical readings (temperature, humidity, battery %/V, supply V, current, vibration, RSSI, board temp), tamper flag, error code, **anomaly flag / score / reasons**, trust flag (quarantine readings are retained but excluded from operational analytics) |
 | `firmware_versions` | Approved firmware catalog per device type: latest, approved, vulnerable, CVE ids, checksum |
 | `authentication_status` | One row per device: key hash, signing secret, auth state (authenticated/failed/locked/revoked/expired), failures, lockout, key expiry |
 | `auth_events` | Audit trail of every authentication attempt |
@@ -208,8 +210,7 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
   client cannot fake its address to avoid the rate limits.
 * **Release**: after a review, an operator releases a quarantined device (dashboard button or
   `POST /api/v1/devices/{id}/release`). Older evidence stops counting; new evidence quarantines it again.
-* **Dashboard access**: reads are open by default for local use. Set `REQUIRE_AUTH_FOR_READS=true` when the dashboard is
-  reachable from the internet; the dashboard then needs the admin token to show anything.
+* **Dashboard access**: reads are open by default only in development. Production always requires the admin token for data reads. The public health check remains open, and sensitive HTTP API requests are blocked by the production proxy.
 * **Retention**: `DATA_RETENTION_DAYS` deletes old readings, auth events and agent runs (default 0 = keep everything).
 * **Backups off the server**: `powershell -ExecutionPolicy Bypass -File deploy\copy-backup.ps1 -Server ubuntu@<address>` copies and checks
   the newest nightly backup. It contains device credentials, so keep the copies private.
@@ -218,7 +219,7 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
   critical, security and firmware alerts always wait for a person.
 * Agents can raise alerts, record recommendations and **ask** for a quarantine, but **cannot revoke credentials**;
   revocation (`POST /api/v1/devices/{id}/revoke`) stays a human decision.
-* Production notes: serve over TLS, keep signing secrets in a KMS/HSM or encrypted column, and change `ADMIN_TOKEN`.
+* Production notes: device signing secrets are encrypted in the database with a persistent server-side encryption key. Keep that key separate from backups, use HTTPS, and keep the admin token private.
 
 ## AIOps and agents
 
@@ -317,4 +318,4 @@ Devices ENV-B02, CLD-C03 and PWR-E02 also start on firmware with known (fictiona
 | GET | `/api/alerts`, `/api/recommendations`, `/api/firmware`, `/api/auth`, `/api/agents/runs` | - |
 | POST | `/api/alerts/{id}/ack\|resolve\|reopen`, `/api/recommendations/{id}/schedule\|done\|reopen`, `/api/agents/run` | admin |
 
-`-` means open, unless `REQUIRE_AUTH_FOR_READS=true` (then admin). `/api/health` is always open.
+`-` means open only in development unless `REQUIRE_AUTH_FOR_READS=true`; production requires admin authentication. `/api/health` is always open.
