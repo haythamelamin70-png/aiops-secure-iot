@@ -123,6 +123,8 @@ def test_five_agents_run_with_tools_and_guardrails(fake_claude):
     sent = json.dumps(fake_claude["requests"])
     for role in ROLES:
         assert role in sent, f"{role} never called the model"
+    assert "Independently collected database observations" in sent
+    assert "trusted_anomalies" in sent
     assert "<tool_data>" in sent  # tool results reach the model fenced as untrusted data
     events = run["report"]["guardrail_events"]
     assert any(e["action"] == "alerts" and e["allowed"] for e in events)

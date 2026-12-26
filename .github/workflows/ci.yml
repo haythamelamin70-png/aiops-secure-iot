@@ -68,7 +68,7 @@ jobs:
           docker compose exec -T backend python -c 'import crewai; print("CrewAI loads:", crewai.__version__)'
           docker compose run --rm -e SIM_TICKS=30 -e SIM_INTERVAL=0.5 simulator --quiet
           curl -fsS -X POST -H "X-Admin-Token: change-me-admin-token" http://localhost:8000/api/agents/run \
-            | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['mode'], r['report']['risk_level']); assert r['status']!='failed'"
+            | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['mode'], r['report']['risk_level']); assert r['status']!='failed'; assert r['report']['investigation']['version']==1; assert r['report']['investigation']['actions_are_advisory'] is True"
           test "$(curl -fsS 'http://localhost:8000/api/readings?limit=5' | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" -gt 0
       - name: Logs on failure
         if: failure()

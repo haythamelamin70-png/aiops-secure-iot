@@ -191,3 +191,12 @@ class AgentRun(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     report: Mapped[str] = mapped_column(Text, default="")  # JSON / markdown report from the crew
     error: Mapped[str] = mapped_column(Text, default="")
+
+
+class AgentModelAttempt(Base):
+    """Durable reservation for one external model crew run, including failed attempts."""
+    __tablename__ = "agent_model_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), unique=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

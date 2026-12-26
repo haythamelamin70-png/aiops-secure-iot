@@ -476,16 +476,31 @@ async function renderAgentReport() {
   const list = (title, items) => items && items.length ? `<h3>${title}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
   const actions = (r.actions || []).length ? `<h3>Prioritised actions</h3><table><tr><th>Priority</th><th>Device</th><th>Action</th><th>Owner</th></tr>${
     r.actions.map(a => `<tr><td>${esc(a.priority)}</td><td>${esc(a.device_id)}</td><td>${esc(a.action)}</td><td class="muted">${esc(a.owner)}</td></tr>`).join("")}</table>` : "";
+  const inv = r.investigation;
+  const evidence = inv ? `<details data-k="evidence" open><summary>Independent evidence and investigation memory</summary>
+    <p>Evidence risk: <strong>${esc(inv.evidence_risk)}</strong> · Review risk: <strong>${esc(inv.effective_risk)}</strong><br>
+    Review: ${esc(inv.review.replaceAll("_", " "))} · Coverage: ${esc(inv.coverage.replaceAll("_", " "))}</p>
+    <p class="muted">Captured ${esc(inv.captured_at)}. Model recommendations are advisory; the evidence does not prove a root cause.</p>
+    <table><tr><th>Database observation</th><th>Count</th><th>Change vs previous run</th></tr>${Object.entries(inv.metrics).map(([k,v]) =>
+      `<tr><td>${esc(k.replaceAll("_"," "))}</td><td>${esc(v)}</td><td>${esc(inv.memory.delta[k] ?? "—")}</td></tr>`).join("")}</table>
+    <p class="muted">Previous run: ${esc(inv.memory.previous_run_id ?? "None")}. External model runs (24 hours): ${esc(inv.model_budget.attempts_24h)} / ${esc(inv.model_budget.limit_24h)}.
+    ${inv.model_budget.blocked ? "Limit reached; rule-based monitoring continued." : ""}</p>
+    ${list("Investigation plan", inv.plan)}
+    <h3>Evidence row references (up to 10 per table)</h3>
+    <ul>${Object.entries(inv.references).map(([table,ids]) => `<li>${esc(table)}: ${esc(ids.join(", ") || "None")}</li>`).join("")}</ul>
+    ${list("Limitations", inv.limitations)}</details>` : "";
+  const hasEvidence = !!el.querySelector('details[data-k="evidence"]');
   const open = [...el.querySelectorAll("details[open]")].map(d => d.dataset.k);  // survive the 5 s refresh
   el.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <span class="badge ${riskCls} risk"><span class="dot"></span>Risk: ${esc(r.risk_level || run.status)}</span>
       <span class="muted">Run #${run.id} · ${run.mode} · ${run.trigger} · ${ago(run.finished_at || run.started_at)}</span></div>
     <p>${esc(r.summary || run.summary)}</p>${r.note ? `<p class="muted">${esc(r.note)}</p>` : ""}
+    ${evidence}
     ${list("Waiting for approval when this run ended (not done yet)", r.waiting_for_approval)}
     ${list("Device health", r.health_findings)}${list("Anomalies", r.anomaly_findings)}${list("Cybersecurity", r.security_findings)}${list("Maintenance", r.maintenance_findings)}${actions}
     ${run.error ? `<details data-k="err"><summary>Error details</summary><pre>${esc(run.error)}</pre></details>` : ""}
     ${r.specialist_outputs ? `<details data-k="spec"><summary>Specialist agent outputs</summary><pre>${esc(r.specialist_outputs.join("\n\n---\n\n"))}</pre></details>` : ""}`;
-  el.querySelectorAll("details").forEach(d => { d.open = open.includes(d.dataset.k); });
+  el.querySelectorAll("details").forEach(d => { d.open = open.includes(d.dataset.k) || (!hasEvidence && d.dataset.k === "evidence"); });
 }
 
 // ---------------------------------------------------------------- wiring
