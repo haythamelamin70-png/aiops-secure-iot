@@ -81,6 +81,7 @@ async def lifespan(_app: FastAPI):
     for problem in api_guardrails.check_production_config():
         log.warning("Security configuration: %s", problem)
     init_db()
+    security.migrate_signing_secrets()
     if n := close_interrupted_runs():
         log.warning("Marked %d interrupted agent run(s) as failed", n)
     mode, why = resolve_mode()
@@ -116,7 +117,7 @@ def require_admin(request: Request, x_admin_token: Optional[str] = Header(defaul
 
 def require_read(request: Request, x_admin_token: Optional[str] = Header(default=None)):
     """Optional protection of the dashboard's read API (REQUIRE_AUTH_FOR_READS=true)."""
-    if config.REQUIRE_AUTH_FOR_READS:
+    if config.APP_ENV == "production" or config.REQUIRE_AUTH_FOR_READS:
         require_admin(request, x_admin_token)
 
 
@@ -281,17 +282,37 @@ def _ingest_sync(body: bytes, ip: str, device_id: str, api_key: str, ts: str, no
                                           f"{payload.device_id!r} (impersonation attempt).", source="auth-gateway")
             return JSONResponse(status_code=403, content={"status": "rejected", "reason": "identity_mismatch"})
 
+        # A heartbeat with no useful measurement must not look like normal telemetry.
+        required = {"env_sensor": ("temperature_c", "humidity_pct"),
+                    "cold_chain": ("temperature_c", "humidity_pct"),
+                    "motor_monitor": ("vibration_mm_s", "current_a"),
+                    "power_monitor": ("supply_voltage_v", "current_a")}
+        fields = required.get(device.device_type, ("temperature_c", "humidity_pct", "vibration_mm_s",
+                                                    "supply_voltage_v", "current_a", "battery_pct"))
+        if not any(getattr(payload, field) is not None for field in fields):
+            return JSONResponse(status_code=422, content={"status": "rejected", "reason": "missing_measurement"})
+        # Serialize with a concurrent operator quarantine on PostgreSQL.
+        db.refresh(device, with_for_update=True)
         data = payload.model_dump(exclude={"device_id", "timestamp"})
-        reading = SensorReading(device_id=device.device_id, recorded_at=_parse_ts(payload.timestamp), **data)
+        reading = SensorReading(device_id=device.device_id, recorded_at=_parse_ts(payload.timestamp),
+                                trusted=device.status != "quarantined", **data)
         db.add(reading)
         db.flush()
-        findings = detection.analyze_reading(db, device, reading)
+        if reading.trusted:
+            findings = detection.analyze_reading(db, device, reading)
+            if device.status == "quarantined":
+                reading.trusted = False
+        else:
+            findings = ["Quarantined device: reading retained for investigation"]
+            reading.anomaly_flag, reading.anomaly_score = True, 0.0
+            reading.anomaly_reasons = findings[0]
+        db.flush()
         device.last_seen = utcnow()
         detection.device_is_back(db, device.device_id)
         detection.set_status(db, device, "degraded" if reading.anomaly_flag else "online")
         device.health_score = detection.compute_health(db, device)
         return {"status": "accepted", "reading_id": reading.id, "anomaly": reading.anomaly_flag,
-                "anomaly_score": reading.anomaly_score, "findings": findings, "health": device.health_score}
+                "anomaly_score": reading.anomaly_score, "trusted": reading.trusted, "findings": findings, "health": device.health_score}
 
 
 # --------------------------------------------------------------------------- dashboard API
@@ -308,9 +329,9 @@ def summary(db: Session = Depends(get_db)):
     devices = db.scalars(select(Device)).all()
     since = utcnow() - timedelta(minutes=15)
     # recorded_at is indexed (received_at is not): this runs on every dashboard refresh
-    total = db.scalar(select(func.count()).select_from(SensorReading).where(SensorReading.recorded_at >= since)) or 0
+    total = db.scalar(select(func.count()).select_from(SensorReading).where(SensorReading.recorded_at >= since, SensorReading.trusted.is_(True))) or 0
     anomalies = db.scalar(select(func.count()).select_from(SensorReading).where(
-        SensorReading.recorded_at >= since, SensorReading.anomaly_flag.is_(True))) or 0
+        SensorReading.recorded_at >= since, SensorReading.trusted.is_(True), SensorReading.anomaly_flag.is_(True))) or 0
     fails = db.scalar(select(func.count()).select_from(AuthEvent).where(
         AuthEvent.timestamp >= utcnow() - timedelta(hours=1), AuthEvent.success.is_(False))) or 0
     sev = dict(db.execute(select(Alert.severity, func.count()).where(Alert.status == "open")
@@ -338,7 +359,7 @@ def list_devices(db: Session = Depends(get_db)):
     devices = db.scalars(select(Device).order_by(Device.device_id)).all()
     latest = {}
     for d in devices:
-        r = db.scalar(select(SensorReading).where(SensorReading.device_id == d.device_id)
+        r = db.scalar(select(SensorReading).where(SensorReading.device_id == d.device_id, SensorReading.trusted.is_(True))
                       .order_by(SensorReading.recorded_at.desc()).limit(1))
         latest[d.device_id] = _reading_dict(r) if r else None
     return [{**_device_dict(d), "latest": latest[d.device_id]} for d in devices]
@@ -357,14 +378,16 @@ def _reading_dict(r: SensorReading) -> dict:
             "humidity_pct": r.humidity_pct, "battery_pct": r.battery_pct, "battery_voltage_v": r.battery_voltage_v,
             "supply_voltage_v": r.supply_voltage_v, "current_a": r.current_a, "vibration_mm_s": r.vibration_mm_s,
             "rssi_dbm": r.rssi_dbm, "internal_temp_c": r.internal_temp_c, "firmware": r.firmware_version,
-            "tamper": r.tamper_flag, "error_code": r.error_code, "anomaly": r.anomaly_flag,
+            "trusted": r.trusted, "tamper": r.tamper_flag, "error_code": r.error_code, "anomaly": r.anomaly_flag,
             "anomaly_score": r.anomaly_score, "reasons": r.anomaly_reasons}
 
 
 @app.get("/api/readings", dependencies=READ, tags=["dashboard"])
 def readings(device_id: Optional[str] = None, minutes: int = Query(30, ge=1, le=1440),
-             anomalies_only: bool = False, limit: int = Query(500, ge=1, le=5000), db: Session = Depends(get_db)):
+             anomalies_only: bool = False, include_untrusted: bool = False, limit: int = Query(500, ge=1, le=5000), db: Session = Depends(get_db)):
     q = select(SensorReading).where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes))
+    if not include_untrusted:
+        q = q.where(SensorReading.trusted.is_(True))
     if device_id:
         q = q.where(SensorReading.device_id == device_id)
     if anomalies_only:
@@ -382,7 +405,8 @@ def timeseries(metric: str = "temperature_c", minutes: int = Query(30, ge=1, le=
         raise HTTPException(400, "unknown metric")
     col = getattr(SensorReading, metric)
     q = (select(SensorReading.device_id, SensorReading.recorded_at, col, SensorReading.anomaly_flag)
-         .where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes), col.is_not(None)))
+         .where(SensorReading.recorded_at >= utcnow() - timedelta(minutes=minutes), col.is_not(None),
+                SensorReading.trusted.is_(True)))
     if zone:
         q = q.where(SensorReading.device_id.in_(select(Device.device_id).where(Device.zone == zone)))
     out: dict[str, list] = {}

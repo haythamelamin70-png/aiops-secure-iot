@@ -155,4 +155,5 @@ def test_production_refuses_weak_admin_token(monkeypatch):
     with pytest.raises(RuntimeError, match="ADMIN_TOKEN"):
         api_guardrails.enforce_production_config()
     monkeypatch.setattr(config, "ADMIN_TOKEN", "x" * 40)
+    monkeypatch.setattr(config, "SIGNING_KEY_ENCRYPTION_KEY", "a" * 64)
     api_guardrails.enforce_production_config()

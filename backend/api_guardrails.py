@@ -30,7 +30,15 @@ def check_production_config() -> list[str]:
 def enforce_production_config() -> None:
     if config.APP_ENV != "production":
         return
-    problems = [p for p in check_production_config() if p.startswith("ADMIN_TOKEN")]  # the others only warn
+    from .security import encryption_key
+    problems = [p for p in check_production_config() if p.startswith("ADMIN_TOKEN")]
+    if not config.AGENT_QUARANTINE_NEEDS_APPROVAL:
+        problems.append("Agent quarantine must require human approval")
+    try:
+        if encryption_key() is None:
+            problems.append("SIGNING_KEY_ENCRYPTION_KEY is required")
+    except ValueError:
+        problems.append("SIGNING_KEY_ENCRYPTION_KEY must be 64 hexadecimal characters")
     if problems:
         raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
 

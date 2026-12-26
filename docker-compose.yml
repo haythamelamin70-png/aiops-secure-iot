@@ -28,6 +28,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-aiops}:${POSTGRES_PASSWORD:-aiops-local-password}@db:5432/${POSTGRES_DB:-aiops_iot}
+      SIGNING_KEY_ENCRYPTION_KEY:
       ADMIN_TOKEN: ${ADMIN_TOKEN:-change-me-admin-token}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CREW_LLM_MODEL: ${CREW_LLM_MODEL:-anthropic/claude-opus-5-5}
@@ -37,6 +38,7 @@ services:
       CORS_ORIGINS:
       # Optional tuning: passed through only when set in .env (defaults: backend/config.py)
       CREW_INTERVAL_SECONDS:
+      AGENT_DAILY_CREW_RUN_LIMIT:
       AGENT_MAX_ALERTS:
       AGENT_MAX_RECOMMENDATIONS:
       AGENT_MAX_QUARANTINES:
@@ -59,7 +61,7 @@ services:
       KEY_TTL_DAYS:
       OFFLINE_AFTER_SECONDS:
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
 
   simulator:
     build: ./simulator

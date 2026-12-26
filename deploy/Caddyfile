@@ -6,10 +6,21 @@
 		Referrer-Policy no-referrer
 		-Server
 	}
+	@insecure_api {
+		protocol http
+		path /api /api/*
+		not path /api/health
+	}
+	respond @insecure_api "HTTPS is required for warehouse data and credentials" 426
 	reverse_proxy backend:8000
 }
 
 # The old address (REDIRECT_FROM, set by enable-https.sh) leads to the HTTPS one.
 {$REDIRECT_FROM:http://redirect.invalid} {
+	@unsafe {
+		path /api /api/*
+		not path /api/health
+	}
+	respond @unsafe "Use the HTTPS address directly" 426
 	redir https://{$SITE_ADDRESS::80}{uri}
 }

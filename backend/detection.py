@@ -52,7 +52,7 @@ def raise_alert(db: Session, *, device_id: str | None, severity: str, category: 
     since = utcnow() - timedelta(minutes=dedupe_minutes)
     existing = db.scalar(
         select(Alert).where(Alert.device_id == device_id, Alert.category == category,
-                            Alert.title == title,
+                            Alert.title == title, Alert.source == source,
                             or_(Alert.status == "open",
                                 and_(Alert.status == "acknowledged", Alert.updated_at >= since))).order_by(Alert.id.desc()).limit(1))
     if existing:
@@ -118,6 +118,49 @@ def analyze_reading(db: Session, device: Device, r: SensorReading) -> list[str]:
                     recommended_action=action)
         findings.append((title, weight))
 
+    # Security checks first: do not feed a quarantining reading into condition analytics.
+    # Physical tamper
+    if r.tamper_flag:
+        alert("critical", "security", "Physical tamper detected",
+              f"{did} enclosure tamper switch triggered in {device.zone}. "
+              "Device may have been opened or moved.",
+              "Dispatch security to inspect the device; treat its data as untrusted.", 3)
+        device.status = "quarantined"
+
+    # Firmware integrity / compliance
+    if r.firmware_version:
+        fw = db.scalar(select(FirmwareVersion).where(FirmwareVersion.device_type == device.device_type,
+                                                    FirmwareVersion.version == r.firmware_version))
+        if fw is None or not fw.is_approved:
+            alert("critical", "firmware", "Unapproved firmware",
+                  f"{did} is running firmware {r.firmware_version}, which is not in the approved catalog "
+                  "for this device type. Possible malicious firmware.",
+                  "Quarantine device and reflash signed firmware.", 3)
+            device.status = "quarantined"
+        else:
+            if device.current_firmware and parse_version(r.firmware_version) < parse_version(device.current_firmware):
+                alert("critical", "firmware", "Firmware downgrade detected",
+                      f"{did} firmware went from {device.current_firmware} to {r.firmware_version}. "
+                      "Downgrades are a common way to re-introduce known vulnerabilities.",
+                      "Verify change ticket; reflash latest signed firmware.", 2.5)
+            if fw.is_vulnerable:
+                latest = db.scalar(select(FirmwareVersion.version).where(
+                    FirmwareVersion.device_type == device.device_type, FirmwareVersion.is_latest))
+                alert("warning", "firmware", "Vulnerable firmware",
+                      f"{did} runs {r.firmware_version} affected by {fw.cve_ids or 'known vulnerabilities'}.",
+                      f"Update to {latest or 'latest'} firmware.", 0)  # compliance issue, not a data anomaly
+                recommend_maintenance(db, device_id=did, priority="high",
+                                      action=f"Update firmware to {latest or 'latest'}",
+                                      reason=f"{r.firmware_version} affected by {fw.cve_ids}.")
+        device.current_firmware = r.firmware_version
+
+    if device.status == "quarantined":
+        r.trusted = False
+        r.anomaly_score = round(sum(w for _, w in findings), 2)
+        r.anomaly_flag = True
+        r.anomaly_reasons = "; ".join(f for f, _ in findings) or "Quarantined device"
+        return [f for f, _ in findings]
+
     # 1. Physically impossible values -> sensor fault or data injection
     impossible = []
     if r.humidity_pct is not None and not (0 <= r.humidity_pct <= 100):
@@ -147,7 +190,7 @@ def analyze_reading(db: Session, device: Device, r: SensorReading) -> list[str]:
                   "Check dehumidifier/ventilation and door seals.")
 
     # 3. Statistical anomaly (robust z-score against the device's own recent baseline)
-    history = db.scalars(select(SensorReading).where(SensorReading.device_id == did, SensorReading.id != r.id)
+    history = db.scalars(select(SensorReading).where(SensorReading.device_id == did, SensorReading.id != r.id, SensorReading.trusted.is_(True))
                          .order_by(SensorReading.recorded_at.desc()).limit(60)).all()
     if len(history) >= 15:
         for m in STAT_METRICS:
@@ -234,41 +277,6 @@ def analyze_reading(db: Session, device: Device, r: SensorReading) -> list[str]:
               f"{did} RSSI {r.rssi_dbm:.0f} dBm. Packet loss likely.",
               "Reposition gateway/antenna or add a repeater.", 0.3)
 
-    # 9. Physical tamper
-    if r.tamper_flag:
-        alert("critical", "security", "Physical tamper detected",
-              f"{did} enclosure tamper switch triggered in {device.zone}. "
-              "Device may have been opened or moved.",
-              "Dispatch security to inspect the device; treat its data as untrusted.", 3)
-        device.status = "quarantined"
-
-    # 10. Firmware integrity / compliance
-    if r.firmware_version:
-        fw = db.scalar(select(FirmwareVersion).where(FirmwareVersion.device_type == device.device_type,
-                                                    FirmwareVersion.version == r.firmware_version))
-        if fw is None or not fw.is_approved:
-            alert("critical", "firmware", "Unapproved firmware",
-                  f"{did} is running firmware {r.firmware_version}, which is not in the approved catalog "
-                  "for this device type. Possible malicious firmware.",
-                  "Quarantine device and reflash signed firmware.", 3)
-            device.status = "quarantined"
-        else:
-            if device.current_firmware and parse_version(r.firmware_version) < parse_version(device.current_firmware):
-                alert("critical", "firmware", "Firmware downgrade detected",
-                      f"{did} firmware went from {device.current_firmware} to {r.firmware_version}. "
-                      "Downgrades are a common way to re-introduce known vulnerabilities.",
-                      "Verify change ticket; reflash latest signed firmware.", 2.5)
-            if fw.is_vulnerable:
-                latest = db.scalar(select(FirmwareVersion.version).where(
-                    FirmwareVersion.device_type == device.device_type, FirmwareVersion.is_latest))
-                alert("warning", "firmware", "Vulnerable firmware",
-                      f"{did} runs {r.firmware_version} affected by {fw.cve_ids or 'known vulnerabilities'}.",
-                      f"Update to {latest or 'latest'} firmware.", 0)  # compliance issue, not a data anomaly
-                recommend_maintenance(db, device_id=did, priority="high",
-                                      action=f"Update firmware to {latest or 'latest'}",
-                                      reason=f"{r.firmware_version} affected by {fw.cve_ids}.")
-        device.current_firmware = r.firmware_version
-
     score = sum(w for _, w in findings)
     r.anomaly_score = round(score, 2)
     r.anomaly_flag = score >= 1.0
@@ -290,7 +298,7 @@ def set_status(db: Session, device: Device, status: str) -> None:
 def compute_health(db: Session, device: Device) -> float:
     did = device.device_id
     score = 100.0
-    readings = db.scalars(select(SensorReading).where(SensorReading.device_id == did)
+    readings = db.scalars(select(SensorReading).where(SensorReading.device_id == did, SensorReading.trusted.is_(True))
                           .order_by(SensorReading.recorded_at.desc()).limit(50)).all()
     if readings:
         last = readings[0]
@@ -386,7 +394,7 @@ def device_report(db: Session, device_id: str) -> dict:
     d = db.scalar(select(Device).where(Device.device_id == device_id))
     if not d:
         return {"error": f"unknown device {device_id}"}
-    readings = db.scalars(select(SensorReading).where(SensorReading.device_id == device_id)
+    readings = db.scalars(select(SensorReading).where(SensorReading.device_id == device_id, SensorReading.trusted.is_(True))
                           .order_by(SensorReading.recorded_at.desc()).limit(30)).all()
 
     def stats(m):
@@ -414,7 +422,7 @@ def device_report(db: Session, device_id: str) -> dict:
 
 
 def anomaly_scan(db: Session, minutes: int = 30) -> dict:
-    rows = db.scalars(select(SensorReading).where(SensorReading.recorded_at >= _since(minutes),
+    rows = db.scalars(select(SensorReading).where(SensorReading.recorded_at >= _since(minutes), SensorReading.trusted.is_(True),
                                                   SensorReading.anomaly_flag.is_(True))).all()
     per_device: dict[str, Counter] = defaultdict(Counter)
     for r in rows:
@@ -422,7 +430,7 @@ def anomaly_scan(db: Session, minutes: int = 30) -> dict:
             key = reason.split(" (z=")[0]
             per_device[r.device_id][key] += 1
     total = db.scalar(select(func.count()).select_from(SensorReading)
-                      .where(SensorReading.recorded_at >= _since(minutes))) or 0
+                      .where(SensorReading.recorded_at >= _since(minutes), SensorReading.trusted.is_(True))) or 0
     return {
         "window_minutes": minutes, "readings": total, "anomalous_readings": len(rows),
         "anomaly_rate": round(len(rows) / total, 3) if total else 0,
@@ -492,7 +500,7 @@ def maintenance_forecast(db: Session) -> dict:
     """Predictive maintenance: battery depletion ETA and vibration trend per device."""
     out = []
     for d in db.scalars(select(Device)).all():
-        rs = db.scalars(select(SensorReading).where(SensorReading.device_id == d.device_id)
+        rs = db.scalars(select(SensorReading).where(SensorReading.device_id == d.device_id, SensorReading.trusted.is_(True))
                         .order_by(SensorReading.recorded_at.desc()).limit(120)).all()
         if not rs:
             continue

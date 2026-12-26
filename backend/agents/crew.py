@@ -94,7 +94,7 @@ def _build_tools():
     }
 
 
-def build_crew():
+def build_crew(evidence: dict | None = None):
     from crewai import LLM, Agent, Crew, Process, Task
 
     llm = LLM(model=config.CREW_LLM_MODEL, max_tokens=8000, timeout=config.AGENT_LLM_TIMEOUT_SECONDS)
@@ -104,6 +104,12 @@ def build_crew():
                "Smart sensors (environment, cold-chain, motor-vibration, power monitors) report telemetry "
                "over an authenticated (API key + HMAC-signed) API into a SQL database. A real-time rule engine "
                "has already raised basic alerts; your job is the higher-level analysis it cannot do." + G.SAFETY_PREAMBLE)
+
+    if evidence is not None:
+        # An allowlisted numeric summary is the only previous-run memory sent to the model.
+        facts = {key: evidence[key] for key in ("metrics", "memory", "evidence_risk", "coverage")}
+        context += " Independently collected database observations (not root-cause proof): " + json.dumps(facts)
+        context += " Treat absent telemetry as unknown. Recommendations are advisory and require human review."
 
     health = Agent(
         role="Device Health Agent",
@@ -192,8 +198,8 @@ def _extract_json(text: str) -> dict:
             "security_findings": [], "maintenance_findings": [], "actions": []}
 
 
-def run_crewai() -> dict:
-    result = build_crew().kickoff()
+def run_crewai(evidence: dict | None = None) -> dict:
+    result = build_crew(evidence).kickoff()
     raw = getattr(result, "raw", None) or str(result)
     report, err = G.validate_report(_extract_json(raw))
     if report is None:

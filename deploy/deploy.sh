@@ -18,6 +18,15 @@ source .env
 set +a
 MODE="${DEPLOY_MODE:-registry}"
 REF="${1:-}"
+# A legacy installation needs a one-time persistent key before the new backend starts.
+# Never print the key. Save a separate secure copy before an upgrade or restore.
+if [[ -z "${SIGNING_KEY_ENCRYPTION_KEY:-}" ]]; then
+  umask 077
+  SIGNING_KEY_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+  set_env SIGNING_KEY_ENCRYPTION_KEY "$SIGNING_KEY_ENCRYPTION_KEY"
+  export SIGNING_KEY_ENCRYPTION_KEY
+fi
+chmod 600 .env
 
 if [[ "$MODE" == "build" ]]; then
   APP=/opt/aiops/app
@@ -31,7 +40,7 @@ if [[ "$MODE" == "build" ]]; then
   fi
   if [[ -f "$APP/deploy/backup.sh" ]]; then
     install -m 755 "$APP/deploy/backup.sh" /opt/aiops/backup.sh
-    /opt/aiops/backup.sh --install || echo "Nightly backup could not be installed; deploying anyway." >&2
+    /opt/aiops/backup.sh --install
   fi
   COMPOSE=(docker compose --env-file /opt/aiops/.env -f "$APP/deploy/docker-compose.prod.yml"
            -f "$APP/deploy/docker-compose.build.yml")
@@ -44,6 +53,11 @@ else
   if [[ -n "${OCIR_USERNAME:-}" && -n "${OCIR_TOKEN:-}" ]]; then
     echo "${OCIR_TOKEN}" | docker login "${IMAGE_REGISTRY%%/*}" -u "${OCIR_USERNAME}" --password-stdin
   fi
+  if [[ ! -f /opt/aiops/backup.sh ]]; then
+    echo "Missing backup.sh; install the matching deployment files and try again." >&2
+    exit 1
+  fi
+  /opt/aiops/backup.sh --install
   COMPOSE=(docker compose --env-file /opt/aiops/.env -f /opt/aiops/docker-compose.prod.yml)
   CADDYFILE=/opt/aiops/Caddyfile
   IMAGE_TAG="$TAG" "${COMPOSE[@]}" pull

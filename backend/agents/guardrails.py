@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -46,7 +47,7 @@ class RunBudget:
     events: list[dict] = field(default_factory=list)
 
     def record(self, action: str, allowed: bool, detail: str) -> None:
-        self.events.append({"action": action, "allowed": allowed, "detail": detail[:300]})
+        self.events.append({"action": action, "allowed": allowed, "detail": clean_text(detail, 300)})
 
 
 def start_run() -> RunBudget:
@@ -102,7 +103,13 @@ _SECRET = re.compile(r"\b(?:sk-ant-[\w-]{8,}|dk_[\w-]{20,}|gh[pousr]_\w{20,}|AKI
 
 
 def mask_secrets(text: str) -> str:
-    return _SECRET.sub("[secret removed]", text)
+    text = _SECRET.sub("[secret removed]", text)
+    # Also mask actual configured credentials even if they do not resemble a known key format.
+    for value in (config.ADMIN_TOKEN, config.SIGNING_KEY_ENCRYPTION_KEY,
+                  os.getenv("ANTHROPIC_API_KEY", ""), os.getenv("OCIR_TOKEN", "")):
+        if value and len(value) >= 12:
+            text = text.replace(value, "[secret removed]")
+    return text
 
 
 def clean_text(value: str, limit: int = 500) -> str:
@@ -156,7 +163,7 @@ def quarantine_evidence(device_id: str) -> str | None:
         alerts = db.scalars(select(Alert.title).where(
             Alert.device_id == device_id, Alert.status == "open", Alert.severity == "critical",
             Alert.category.in_(("security", "firmware")), Alert.updated_at >= since,
-            Alert.source.notin_(("crewai-agent", "rule-agent")))).all()
+            Alert.source.in_(("auth-gateway", "rule-engine")))).all()
         for title in alerts:
             if any(k in title.lower() for k in QUARANTINE_EVIDENCE_TITLES):
                 return f"critical alert: {title}"
@@ -194,6 +201,11 @@ class IncidentReport(BaseModel):
     @classmethod
     def _lower(cls, v):
         return str(v).lower().strip()
+
+    @field_validator("summary")
+    @classmethod
+    def _summary(cls, v):
+        return clean_text(v, 2000)
 
     @field_validator("health_findings", "anomaly_findings", "security_findings", "maintenance_findings",
                      mode="before")

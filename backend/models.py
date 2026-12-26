@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import (
-    Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+    Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -124,6 +124,7 @@ class SensorReading(Base):
     firmware_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     tamper_flag: Mapped[bool] = mapped_column(Boolean, default=False)
     error_code: Mapped[int] = mapped_column(Integer, default=0)
+    trusted: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     anomaly_flag: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     anomaly_score: Mapped[float] = mapped_column(Float, default=0.0)
     anomaly_reasons: Mapped[str] = mapped_column(Text, default="")
@@ -190,3 +191,12 @@ class AgentRun(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     report: Mapped[str] = mapped_column(Text, default="")  # JSON / markdown report from the crew
     error: Mapped[str] = mapped_column(Text, default="")
+
+
+class AgentModelAttempt(Base):
+    """Durable reservation for one external model crew run, including failed attempts."""
+    __tablename__ = "agent_model_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), unique=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

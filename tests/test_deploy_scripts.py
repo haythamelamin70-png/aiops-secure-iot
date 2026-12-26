@@ -35,7 +35,7 @@ def _run(tmp_path, **env):
     log = tmp_path / "log"
     log.touch()
     result = subprocess.run(["bash", str(SCRIPT), "ssh-ed25519 AAAA test"], capture_output=True, text=True, env={
-        **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "OCI_LOG": str(log), "OCI_TENANCY": "ocid.t", **env})
+        **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "OCI_LOG": str(log), "OCI_TENANCY": "ocid.t", "ADMIN_CIDR": "203.0.113.10/32", **env})
     return result, log.read_text()
 
 
@@ -57,3 +57,9 @@ def test_stopped_vm_is_not_duplicated(tmp_path):
     result, log = _run(tmp_path, NEW="0", VM_STATE="STOPPED")
     assert result.returncode == 1 and "STOPPED" in result.stderr
     assert " launch " not in log
+
+
+def test_unrestricted_ssh_refused_before_cloud_changes(tmp_path):
+    result, log = _run(tmp_path, NEW="1", ADMIN_CIDR="0.0.0.0/0")
+    assert result.returncode != 0 and "ADMIN_CIDR" in result.stderr
+    assert not log

@@ -58,6 +58,8 @@ AGENT_MODE = os.getenv("AGENT_MODE", "auto").lower()
 AGENT_INTERVAL_SECONDS = _int("AGENT_INTERVAL_SECONDS", 120)
 # Scheduled CrewAI cycles call a paid LLM, so they never run more often than this.
 CREW_INTERVAL_SECONDS = _int("CREW_INTERVAL_SECONDS", 900)
+# Rolling 24-hour attempted model crew ceiling (0 = rules only, including manual runs).
+AGENT_DAILY_CREW_RUN_LIMIT = max(0, min(100, _int("AGENT_DAILY_CREW_RUN_LIMIT", 12)))
 
 # --- Agent guardrails (per agent run)
 AGENT_MAX_ALERTS = _int("AGENT_MAX_ALERTS", 15)
@@ -82,7 +84,9 @@ ADMIN_FAIL_LOCK_THRESHOLD = _int("ADMIN_FAIL_LOCK_THRESHOLD", 10)          # bad
 
 # When true, every GET /api/* endpoint except /api/health also needs the admin token
 # (recommended when the dashboard is reachable from the internet).
-REQUIRE_AUTH_FOR_READS = os.getenv("REQUIRE_AUTH_FOR_READS", "false").lower() in ("1", "true", "yes")
+REQUIRE_AUTH_FOR_READS = APP_ENV == "production" or os.getenv("REQUIRE_AUTH_FOR_READS", "false").lower() in ("1", "true", "yes")
+# Separate, persistent 32-byte hex key for authenticated encryption of device credentials.
+SIGNING_KEY_ENCRYPTION_KEY = os.getenv("SIGNING_KEY_ENCRYPTION_KEY", "").strip()
 
 # Delete readings, auth events and agent runs older than this many days (0 = keep everything).
 DATA_RETENTION_DAYS = _int("DATA_RETENTION_DAYS", 0)

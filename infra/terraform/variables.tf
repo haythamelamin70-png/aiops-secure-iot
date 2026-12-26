@@ -25,9 +25,12 @@ variable "ssh_public_key" {
 }
 
 variable "admin_cidr" {
-  description = "CIDR allowed to SSH to the instance. Use your IP/32; 0.0.0.0/0 lets GitHub-hosted runners deploy over SSH."
+  description = "CIDR allowed to SSH to the instance. Use your IP/32 or a trusted deployment runner network."
   type        = string
-  default     = "0.0.0.0/0"
+  validation {
+    condition     = can(cidrnetmask(var.admin_cidr)) && var.admin_cidr != "0.0.0.0/0"
+    error_message = "Provide a restricted IPv4 CIDR for SSH (for example, your public address /32)."
+  }
 }
 
 variable "instance_shape" {
