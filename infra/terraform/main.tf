@@ -145,6 +145,7 @@ resource "oci_core_instance" "app" {
       compose_file = file("${path.module}/../../deploy/docker-compose.prod.yml")
       caddyfile    = file("${path.module}/../../deploy/Caddyfile")
       deploy_sh    = file("${path.module}/../../deploy/deploy.sh")
+      backup_sh    = file("${path.module}/../../deploy/backup.sh")
       env_file = join("\n", [
         "IMAGE_REGISTRY=${local.registry}",
         "IMAGE_TAG=${var.image_tag}",

@@ -97,6 +97,7 @@ jobs:
       - name: Check the running stack
         run: |
           curl -fsS http://localhost/api/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/devices)" = 426
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/docs)" = 404
           if curl -s --max-time 3 http://localhost:8000/api/health; then echo "backend port is exposed"; exit 1; fi
           codes="$(for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' -H "X-Forwarded-For: 1.2.3.$i" http://localhost/api/health; done)"
@@ -135,7 +136,7 @@ jobs:
           test -z "$(sudo find /opt/aiops -maxdepth 1 -name '.env.before-https.*')"
       - name: Private dashboard
         run: |
-          echo REQUIRE_AUTH_FOR_READS=true | sudo tee -a /opt/aiops/.env > /dev/null
+          echo REQUIRE_AUTH_FOR_READS=false | sudo tee -a /opt/aiops/.env > /dev/null
           sudo /opt/aiops/deploy.sh "$(git rev-parse HEAD)"
           sleep 61   # the read limit of this rehearsal is 20 a minute
           TOKEN="$(sudo sed -n 's/^ADMIN_TOKEN=//p' /opt/aiops/.env)"

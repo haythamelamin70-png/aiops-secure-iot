@@ -87,6 +87,7 @@ class SimDevice:
     # Ground-truth anomaly flag for the last reading (simulator side). Kept OUT of the
     # transmitted payload so the backend has to detect anomalies on its own.
     truth: list = field(default_factory=list)
+    scenarios: dict = field(default_factory=lambda: SCENARIOS.copy())
 
     def __post_init__(self):
         # The same device always starts with the same normal values. New random ones after every restart
@@ -139,12 +140,12 @@ class SimDevice:
             r["battery_pct"] = round(self.battery, 2)
             r["battery_voltage_v"] = round(3.0 + 1.2 * self.battery / 100, 3)
         if "bearing_wear" in active and d == "MTR-D02":
-            start = SCENARIOS["bearing_wear"][0]
+            start = self.scenarios["bearing_wear"][0]
             r["vibration_mm_s"] = round(self.vib_base + 0.12 * (tick - start) + random.gauss(0, 0.2), 3)
             r["current_a"] = round(r["current_a"] + 0.02 * (tick - start), 3)
             r["internal_temp_c"] = round(r["internal_temp_c"] + 0.1 * (tick - start), 2)
         if "hvac_failure" in active and d in ("CLD-C01", "CLD-C02"):
-            start = SCENARIOS["hvac_failure"][0]
+            start = self.scenarios["hvac_failure"][0]
             r["temperature_c"] = round(self.base_temp + 0.45 * (tick - start) + random.gauss(0, 0.1), 2)
             r["humidity_pct"] = round(min(self.base_hum + 0.3 * (tick - start), 100), 2)
         if "stuck_sensor" in active and d == "ENV-B01":
@@ -154,7 +155,7 @@ class SimDevice:
         elif d == "ENV-B01":
             self.frozen = None
         if "power_surge" in active and d == "PWR-E01":
-            start = SCENARIOS["power_surge"][0]
+            start = self.scenarios["power_surge"][0]
             r["supply_voltage_v"] = 285.0 if tick - start < 2 else 182.0
             r["error_code"] = 31
         if "physical_tamper" in active and d == "ENV-A01":
@@ -180,8 +181,8 @@ class Simulator:
         self.admin_token = admin_token
         self.interval = interval
         self.verbose = verbose
-        self.scenarios = SCENARIOS if scenarios is None else scenarios
-        self.devices = [SimDevice(*row) for row in FLEET]
+        self.scenarios = dict(SCENARIOS if scenarios is None else scenarios)
+        self.devices = [SimDevice(*row, scenarios=self.scenarios) for row in FLEET]
         self.http = requests.Session()
         self.log: list[dict] = []  # everything sent, for analysis in the notebook
         self._captured: tuple | None = None

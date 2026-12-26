@@ -21,7 +21,11 @@ _lock = threading.Lock()
 
 def _validated(report: dict) -> dict:
     """Apply the output guardrail to any report (rule-based reports are validated too)."""
-    extra = {k: v for k, v in report.items() if k in ("note", "specialist_outputs")}
+    extra = {}
+    if "note" in report:
+        extra["note"] = guardrails.clean_text(report["note"], 2000)
+    if isinstance(report.get("specialist_outputs"), list):
+        extra["specialist_outputs"] = [guardrails.clean_text(v, 12000) for v in report["specialist_outputs"][:4]]
     clean, err = guardrails.validate_report(report)
     if clean is None:
         raise ValueError(f"Agent report failed the output guardrail: {err}")
@@ -73,7 +77,7 @@ def run_agents(trigger: str = "manual") -> int | None:
             report = _validated(run_crewai() if mode == "crewai" else run_rule_crew())
             status, error = "completed", ""
         except Exception as exc:
-            log.exception("Agent run failed")
+            log.error("Agent run failed (%s)", type(exc).__name__)
             report, status, error = {}, "failed", f"{exc}\n{traceback.format_exc(limit=3)}"
             if mode == "crewai" and config.AGENT_MODE == "auto":
                 # degrade gracefully: still produce a report with the rule-based crew,
@@ -85,7 +89,7 @@ def run_agents(trigger: str = "manual") -> int | None:
                     report["note"] = "CrewAI run failed; rule-based fallback report shown."
                     status, mode = "completed", "rules"
                 except Exception as fallback_exc:  # record it instead of leaving the run "running"
-                    log.exception("Rule-based fallback failed")
+                    log.error("Rule-based fallback failed (%s)", type(fallback_exc).__name__)
                     error += f"\nFallback also failed: {fallback_exc}"
         finally:
             events += guardrails.end_run()
@@ -96,7 +100,7 @@ def run_agents(trigger: str = "manual") -> int | None:
             run.finished_at = utcnow()
             run.status = status
             run.mode = mode
-            run.error = error
+            run.error = guardrails.mask_secrets(error)
             run.risk_level = str(report.get("risk_level", ""))
             run.summary = str(report.get("summary", run.summary))
             run.report = json.dumps(report, default=str)

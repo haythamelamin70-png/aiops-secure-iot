@@ -131,7 +131,7 @@ def test_impersonation_quarantine_and_release(client):
 
 def test_revoked_device_is_rejected(client):
     creds = _register(client, "PWR-E01")
-    assert _send(client, creds, {"device_id": "PWR-E01"}).status_code == 200
+    assert _send(client, creds, {"device_id": "PWR-E01", "supply_voltage_v": 230}).status_code == 200
     client.post("/api/v1/devices/PWR-E01/revoke", headers=ADMIN)
     assert _send(client, creds, {"device_id": "PWR-E01"}).json()["reason"] == "revoked"
 
@@ -200,11 +200,11 @@ def test_nonce_race_is_a_replay(client, monkeypatch):
     """Two copies arriving together both pass the lookup; the primary key must stop the second one."""
     creds = _register(client, "CLD-C03")
     nonce = secrets.token_hex(12)
-    assert _send(client, creds, {"device_id": "CLD-C03"}, nonce=nonce).status_code == 200
+    assert _send(client, creds, {"device_id": "CLD-C03", "temperature_c": -19}, nonce=nonce).status_code == 200
     real_get = security.Session.get
     monkeypatch.setattr(security.Session, "get",
                         lambda self, model, *a, **k: None if model is security.SeenNonce else real_get(self, model, *a, **k))
-    r = _send(client, creds, {"device_id": "CLD-C03"}, nonce=nonce)
+    r = _send(client, creds, {"device_id": "CLD-C03", "temperature_c": -19}, nonce=nonce)
     assert r.status_code == 401 and r.json()["reason"] == "replayed_nonce"
 
 

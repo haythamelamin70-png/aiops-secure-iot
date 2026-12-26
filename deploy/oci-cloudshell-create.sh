@@ -6,6 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/haythamelamin70-png/aiops-secure-iot/main/deploy/oci-cloudshell-create.sh \
 #     | bash -s -- 'ssh-ed25519 AAAA... comment'
 #
+# Set ADMIN_CIDR to your trusted public IPv4 CIDR for a new security list.
 # Optional env: COMPARTMENT_ID (default: tenancy root), SHAPE (VM.Standard.A1.Flex), OCPUS (2), MEMORY_GB (12)
 set -euo pipefail
 
@@ -27,6 +28,11 @@ first() {  # first <oci args...>: run a list query, print the first value or not
   printf '%s' "$out"
 }
 
+# Refuse missing or unrestricted admin rules before making any cloud changes.
+if ! python3 -c 'import ipaddress,sys; n=ipaddress.IPv4Network(sys.argv[1]); sys.exit(n.prefixlen == 0)' "${ADMIN_CIDR:-}" 2>/dev/null; then
+  echo "Set ADMIN_CIDR to your trusted public IPv4 address/range (not 0.0.0.0/0)." >&2
+  exit 1
+fi
 log "Region ${OCI_REGION:-?}, compartment ${C}"
 
 # ------------------------------------------------------------------ VCN
@@ -56,9 +62,9 @@ else
     --route-rules "[{\"destination\":\"0.0.0.0/0\",\"destinationType\":\"CIDR_BLOCK\",\"networkEntityId\":\"${IGW}\"}]"
 fi
 
-cat > "$WORK/ingress.json" <<'EOF'
+cat > "$WORK/ingress.json" <<EOF
 [
-  {"source": "0.0.0.0/0", "protocol": "6", "isStateless": false, "description": "SSH",
+  {"source": "${ADMIN_CIDR:-}", "protocol": "6", "isStateless": false, "description": "SSH",
    "tcpOptions": {"destinationPortRange": {"min": 22, "max": 22}}},
   {"source": "0.0.0.0/0", "protocol": "6", "isStateless": false, "description": "HTTP dashboard/API",
    "tcpOptions": {"destinationPortRange": {"min": 80, "max": 80}}},
@@ -73,7 +79,7 @@ RULES="$(oci network security-list get --security-list-id "$SL" --query 'data."i
 if grep -Eq '"min": *80([^0-9]|$)' <<<"$RULES"; then
   log "Keeping the existing security list rules"
 else
-  log "Security list: allow TCP 22, 80, 443 inbound"
+  log "Security list: allow restricted SSH, public HTTP/HTTPS"
   oci network security-list update --security-list-id "$SL" --force --wait-for-state AVAILABLE >/dev/null \
     --ingress-security-rules "file://$WORK/ingress.json" \
     --egress-security-rules '[{"destination":"0.0.0.0/0","protocol":"all","isStateless":false}]'

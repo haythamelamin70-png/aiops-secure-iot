@@ -4,6 +4,7 @@ packages:
   - docker.io
   - docker-compose-v2
   - curl
+  - openssl
   - netfilter-persistent
   - iptables-persistent
 
@@ -20,6 +21,10 @@ write_files:
     permissions: "0755"
     encoding: b64
     content: ${base64encode(deploy_sh)}
+  - path: /opt/aiops/backup.sh
+    permissions: "0755"
+    encoding: b64
+    content: ${base64encode(backup_sh)}
   - path: /opt/aiops/.env
     permissions: "0600"
     encoding: b64
@@ -33,4 +38,4 @@ runcmd:
   - systemctl enable --now docker
   - usermod -aG docker ubuntu
   - mkdir -p /opt/aiops/pgdata /opt/aiops/caddy
-  - /opt/aiops/deploy.sh "$(grep '^IMAGE_TAG=' /opt/aiops/.env | cut -d= -f2)" > /var/log/aiops-deploy.log 2>&1 || true
+  - /opt/aiops/deploy.sh "$(grep '^IMAGE_TAG=' /opt/aiops/.env | cut -d= -f2)" > /var/log/aiops-deploy.log 2>&1

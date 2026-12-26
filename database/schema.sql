@@ -162,6 +162,7 @@ CREATE TABLE sensor_readings (
 	firmware_version VARCHAR(32), 
 	tamper_flag BOOLEAN NOT NULL, 
 	error_code INTEGER NOT NULL, 
+	trusted BOOLEAN DEFAULT true NOT NULL,
 	anomaly_flag BOOLEAN NOT NULL, 
 	anomaly_score FLOAT NOT NULL, 
 	anomaly_reasons TEXT NOT NULL, 

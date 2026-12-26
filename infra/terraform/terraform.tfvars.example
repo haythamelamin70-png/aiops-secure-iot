@@ -2,7 +2,7 @@
 region           = "uk-london-1"
 compartment_ocid = "ocid1.compartment.oc1..aaaa..."
 ssh_public_key   = "ssh-ed25519 AAAA... deploy@aiops"
-admin_cidr       = "0.0.0.0/0" # narrow to your IP/32 if you deploy only from your machine
+admin_cidr = "203.0.113.10/32" # replace with your own trusted public IP address
 
 ocir_username   = "<tenancy-namespace>/<oci-username>"
 ocir_auth_token = "<auth token from OCI console>"

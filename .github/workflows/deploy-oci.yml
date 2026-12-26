@@ -16,7 +16,7 @@ name: Deploy to OCI
 #                               the VM checks out the commit and builds the images itself, so only
 #                               OCI_VM_HOST and OCI_VM_SSH_KEY are needed (no OCIR secrets).
 
-#   OCI_VM_HOST_KEY (secret)    server key, e.g. "ssh-ed25519 AAAA..." from /etc/ssh/ssh_host_ed25519_key.pub
+#   OCI_VM_HOST_KEY (required secret)    server key, e.g. "ssh-ed25519 AAAA..." from /etc/ssh/ssh_host_ed25519_key.pub
 #
 # Runs after the CI workflow succeeded for a push to main, so untested code is never deployed.
 
@@ -104,17 +104,17 @@ jobs:
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
-          # Prefer the server key you recorded; ssh-keyscan trusts whatever answers at that address.
-          if [ -n "$HOST_KEY" ]; then echo "$HOST $HOST_KEY" >> ~/.ssh/known_hosts
-          else ssh-keyscan -T 15 "$HOST" >> ~/.ssh/known_hosts; fi
+          # Require the host key independently verified in OCI.
+          test -n "$HOST_KEY" || { echo "Set OCI_VM_HOST_KEY from the trusted OCI console first." >&2; exit 1; }
+          echo "$HOST $HOST_KEY" >> ~/.ssh/known_hosts
       - name: Sync deploy files and roll out
         env:
           HOST: ${{ secrets.OCI_VM_HOST }}
           TAG: ${{ needs.build-push.outputs.tag }}
         run: |
           SSH="ssh -i ~/.ssh/id_deploy -o BatchMode=yes ubuntu@$HOST"
-          scp -i ~/.ssh/id_deploy deploy/docker-compose.prod.yml deploy/Caddyfile deploy/deploy.sh ubuntu@$HOST:/tmp/
-          $SSH "sudo install -m 644 /tmp/docker-compose.prod.yml /tmp/Caddyfile /opt/aiops/ && sudo install -m 755 /tmp/deploy.sh /opt/aiops/"
+          scp -i ~/.ssh/id_deploy deploy/docker-compose.prod.yml deploy/Caddyfile deploy/deploy.sh deploy/backup.sh ubuntu@$HOST:/tmp/
+          $SSH "sudo install -m 644 /tmp/docker-compose.prod.yml /tmp/Caddyfile /opt/aiops/ && sudo install -m 755 /tmp/deploy.sh /tmp/backup.sh /opt/aiops/"
           $SSH "sudo /opt/aiops/deploy.sh '$TAG'"
       - name: Verify public endpoint
         env:
@@ -137,9 +137,9 @@ jobs:
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
-          # Prefer the server key you recorded; ssh-keyscan trusts whatever answers at that address.
-          if [ -n "$HOST_KEY" ]; then echo "$HOST $HOST_KEY" >> ~/.ssh/known_hosts
-          else ssh-keyscan -T 15 "$HOST" >> ~/.ssh/known_hosts; fi
+          # Require the host key independently verified in OCI.
+          test -n "$HOST_KEY" || { echo "Set OCI_VM_HOST_KEY from the trusted OCI console first." >&2; exit 1; }
+          echo "$HOST $HOST_KEY" >> ~/.ssh/known_hosts
       - name: Check out this commit on the VM, build and roll out
         env:
           HOST: ${{ secrets.OCI_VM_HOST }}

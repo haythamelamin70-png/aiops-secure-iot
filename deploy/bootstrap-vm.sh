@@ -17,6 +17,7 @@ POSTGRES_DB=aiops_iot
 POSTGRES_USER=aiops
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 ADMIN_TOKEN=$(openssl rand -hex 24)
+SIGNING_KEY_ENCRYPTION_KEY=$(openssl rand -hex 32)
 ANTHROPIC_API_KEY=
 AGENT_MODE=auto
 AGENT_INTERVAL_SECONDS=300
@@ -28,4 +29,4 @@ fi
 
 install -m 755 /opt/aiops/app/deploy/deploy.sh /opt/aiops/deploy.sh
 /opt/aiops/deploy.sh
-echo "Bootstrap finished. Admin token: sudo grep ADMIN_TOKEN $ENV_FILE"
+echo "Bootstrap finished. Keep the generated configuration private."

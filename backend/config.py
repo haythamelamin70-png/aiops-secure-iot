@@ -82,7 +82,9 @@ ADMIN_FAIL_LOCK_THRESHOLD = _int("ADMIN_FAIL_LOCK_THRESHOLD", 10)          # bad
 
 # When true, every GET /api/* endpoint except /api/health also needs the admin token
 # (recommended when the dashboard is reachable from the internet).
-REQUIRE_AUTH_FOR_READS = os.getenv("REQUIRE_AUTH_FOR_READS", "false").lower() in ("1", "true", "yes")
+REQUIRE_AUTH_FOR_READS = APP_ENV == "production" or os.getenv("REQUIRE_AUTH_FOR_READS", "false").lower() in ("1", "true", "yes")
+# Separate, persistent 32-byte hex key for authenticated encryption of device credentials.
+SIGNING_KEY_ENCRYPTION_KEY = os.getenv("SIGNING_KEY_ENCRYPTION_KEY", "").strip()
 
 # Delete readings, auth events and agent runs older than this many days (0 = keep everything).
 DATA_RETENTION_DAYS = _int("DATA_RETENTION_DAYS", 0)
