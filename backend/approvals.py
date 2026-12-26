@@ -36,10 +36,8 @@ def last_rejection(db: Session, device_id: str):
 
 
 def request_quarantine(db: Session, *, device_id: str, reason: str, evidence: str, source: str) -> ApprovalRequest:
-    """Create a request, or refresh the one that is already waiting for this device."""
-    req = pending_for(db, device_id)
-    if req:
-        req.reason, req.evidence, req.requested_at = reason, evidence, utcnow()
+    """Keep the original evidence and expiry while a person reviews the request."""
+    if req := pending_for(db, device_id):
         return req
     req = ApprovalRequest(action="quarantine", device_id=device_id, reason=reason, evidence=evidence, source=source)
     db.add(req)
@@ -103,10 +101,14 @@ def expire_old(db: Session) -> int:
     if config.APPROVAL_EXPIRE_HOURS <= 0:
         return 0
     cutoff = utcnow() - timedelta(hours=config.APPROVAL_EXPIRE_HOURS)
-    old = db.scalars(select(ApprovalRequest).where(
-        ApprovalRequest.status == "pending", ApprovalRequest.requested_at < cutoff)).all()
-    for req in old:
-        req.status, req.decided_at = "expired", utcnow()
-        _close_waiting_alert(db, req.device_id)
+    expired = (ApprovalRequest.status == "pending", ApprovalRequest.requested_at < cutoff)
+    old = db.execute(select(ApprovalRequest.id, ApprovalRequest.device_id).where(*expired)).all()
+    count = 0
+    for request_id, device_id in old:
+        changed = db.execute(update(ApprovalRequest).where(ApprovalRequest.id == request_id, *expired)
+                             .values(status="expired", decided_at=utcnow())).rowcount
+        if changed:
+            _close_waiting_alert(db, device_id)
+            count += 1
     db.flush()
-    return len(old)
+    return count

@@ -113,8 +113,10 @@ def test_asking_again_keeps_one_request(client, monkeypatch):
     G.start_run()
     _attack(client)
     _ask()
-    assert "already waits" in _ask()
-    assert len(_waiting(client)) == 1
+    pending = _waiting(client)
+    assert len(pending) == 1
+    assert "already waits" in tools.quarantine_device(DEVICE, "A revised reason", "test")
+    assert _waiting(client) == pending  # the operator reviews the original reason, evidence and deadline
 
 
 def test_unanswered_request_expires_without_effect(client):

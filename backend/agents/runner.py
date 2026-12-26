@@ -86,27 +86,25 @@ def finish_run(run_id: int, mode: str) -> None:
     """Execute a claimed run and release its slot once the report has been stored."""
     try:
         guardrails.start_run()
-        events: list[dict] = []
         try:
             report = _validated(run_crewai() if mode == "crewai" else run_rule_crew())
             status, error = "completed", ""
         except Exception as exc:
-            log.exception("Agent run failed")
-            report, status, error = {}, "failed", f"{exc}\n{traceback.format_exc(limit=3)}"
+            error = guardrails.mask_secrets(f"{exc}\n{traceback.format_exc(limit=3)}")
+            log.error("Agent run failed: %s", error)
+            report, status = {}, "failed"
             if mode == "crewai" and config.AGENT_MODE == "auto":
-                # degrade gracefully: still produce a report with the rule-based crew,
-                # with a fresh action budget
-                events = guardrails.end_run()
-                guardrails.start_run()
+                # Earlier writes are already committed, so the fallback shares the remaining budget.
                 try:
                     report = _validated(run_rule_crew())
                     report["note"] = "CrewAI run failed; rule-based fallback report shown."
                     status, mode = "completed", "rules"
                 except Exception as fallback_exc:  # record it instead of leaving the run "running"
-                    log.exception("Rule-based fallback failed")
-                    error += f"\nFallback also failed: {fallback_exc}"
+                    fallback_error = guardrails.mask_secrets(str(fallback_exc))
+                    log.error("Rule-based fallback failed: %s", fallback_error)
+                    error += f"\nFallback also failed: {fallback_error}"
         finally:
-            events += guardrails.end_run()
+            events = guardrails.end_run()
         report["guardrail_events"] = events
         report["waiting_for_approval"] = _waiting_for_approval()
         with session_scope() as db:

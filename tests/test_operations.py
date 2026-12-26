@@ -95,6 +95,33 @@ def test_failed_run_is_recorded(client, monkeypatch):
         assert run.status == "failed" and "Fallback also failed" in run.error
 
 
+def test_fallback_shares_the_budget_and_masks_the_provider_error(client, monkeypatch, caplog):
+    key = "sk-ant-api03-placeholder-for-test-only"
+
+    def broken_crewai():
+        assert G.consume("alerts", "CrewAI alert") is None
+        raise RuntimeError(f"Provider error for {key}")
+
+    def fallback():
+        rejection = G.consume("alerts", "fallback alert")
+        assert rejection and "budget" in rejection
+        return {"risk_level": "low", "summary": f"Fallback report mentions {key}"}
+
+    monkeypatch.setattr(config, "AGENT_MAX_ALERTS", 1)
+    monkeypatch.setattr(config, "AGENT_MODE", "auto")
+    monkeypatch.setattr(runner, "resolve_mode", lambda: ("crewai", "test"))
+    monkeypatch.setattr(runner, "run_crewai", broken_crewai)
+    monkeypatch.setattr(runner, "run_rule_crew", fallback)
+    response = client.post("/api/agents/run", headers=ADMIN)
+    assert response.status_code == 200
+    run = response.json()
+    assert (run["status"], run["mode"]) == ("completed", "rules")
+    events = run["report"]["guardrail_events"]
+    assert [(event["action"], event["allowed"]) for event in events] == [("alerts", True), ("alerts", False)]
+    assert key not in response.text and key not in caplog.text
+    assert "[secret removed]" in run["summary"] and "[secret removed]" in run["error"]
+
+
 def test_interrupted_runs_are_closed(client):
     with session_scope() as db:
         run = AgentRun(mode="rules", trigger="test", status="running")

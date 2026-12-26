@@ -111,8 +111,7 @@ def quarantine_device(device_id: str, reason: str, source: str = "crewai-agent")
         d = db.scalar(select(Device).where(Device.device_id == device_id))
         if d.status == "quarantined":
             return f"{device_id} is already quarantined."
-        if config.AGENT_QUARANTINE_NEEDS_APPROVAL and approvals.pending_for(db, device_id):
-            req = approvals.request_quarantine(db, device_id=device_id, reason=reason, evidence=evidence, source=source)
+        if config.AGENT_QUARANTINE_NEEDS_APPROVAL and (req := approvals.pending_for(db, device_id)):
             return f"Request #{req.id} already waits for human approval. {device_id} is NOT quarantined yet."
     if msg := G.consume("quarantines", f"{device_id}: {evidence}"):
         return msg

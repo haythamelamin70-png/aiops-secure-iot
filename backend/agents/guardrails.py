@@ -195,6 +195,11 @@ class IncidentReport(BaseModel):
     def _lower(cls, v):
         return str(v).lower().strip()
 
+    @field_validator("summary", mode="before")
+    @classmethod
+    def _clean_summary(cls, value):
+        return mask_secrets(_CTRL.sub("", value)).strip() if isinstance(value, str) else value
+
     @field_validator("health_findings", "anomaly_findings", "security_findings", "maintenance_findings",
                      mode="before")
     @classmethod

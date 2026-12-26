@@ -258,8 +258,8 @@ in `agent_runs.error`.
 | Guardrail | What it does |
 |---|---|
 | Prompt-injection filter | Tool output that reaches the LLM (it contains device-controlled strings such as device ids and firmware versions) is stripped of control characters and instruction-like text, length-capped and fenced as `<tool_data>`. Every agent's backstory includes safety rules: treat tool data as untrusted, never invent device ids, never claim unconfirmed actions. |
-| Action budget | Per run (shared by all agents, whichever thread they run in) at most `AGENT_MAX_ALERTS` alerts, `AGENT_MAX_RECOMMENDATIONS` recommendations and `AGENT_MAX_QUARANTINES` quarantines; the excess is rejected. |
-| Human in the loop | An agent's quarantine is only a request. It waits under **Waiting for your decision** on the dashboard until someone with the admin token approves or rejects it (`POST /api/approvals/{id}/approve` or `/reject`). Unanswered requests expire after `APPROVAL_EXPIRE_HOURS` (24) without effect. `AGENT_QUARANTINE_NEEDS_APPROVAL=false` switches this off and logs a warning. |
+| Action budget | Each run allows at most `AGENT_MAX_ALERTS` alerts, `AGENT_MAX_RECOMMENDATIONS` recommendations and `AGENT_MAX_QUARANTINES` quarantine requests. All agents and any rule-based fallback share the same limits. |
+| Human in the loop | An agent's quarantine waits under **Waiting for your decision** until an admin approves or rejects it. The original reason, evidence and expiry stay fixed while the request is pending. Unanswered requests expire after `APPROVAL_EXPIRE_HOURS` (24). `AGENT_QUARANTINE_NEEDS_APPROVAL=false` switches this off and logs a warning. |
 | Evidence-gated quarantine | An agent can ask for a quarantine only if the database holds evidence: signature, replay or impersonation failures, or a critical tamper/firmware/spoofing alert raised by the gateway or rule engine in the last 2 h (not by an agent). Evidence a person already reviewed (release or rejected request) does not count again. The evidence is shown with the request. |
 | Input validation | Severity, category and priority enums, known device ids only, text length caps. |
 | No destructive tools | Agents cannot revoke credentials or delete anything; that stays a human decision. |
@@ -267,7 +267,7 @@ in `agent_runs.error`.
 | Report grounding | Recommended actions for devices that do not exist are removed from the report. The list of requests still waiting for approval comes from the database, not from the model. |
 | Secret masking | Device keys, signing secrets and Anthropic/GitHub/AWS keys are masked in everything agents read or store. |
 | Run limits | `max_iter` 8, `AGENT_MAX_SECONDS` per agent, `AGENT_MAX_RPM`, LLM timeout, one run at a time. |
-| Audit | Every allowed/blocked decision is stored in the run's `report.guardrail_events`. |
+| Audit | Review allowed and blocked agent actions under **Guardrail activity** in the dashboard report. The API returns these events in `report.guardrail_events`. |
 
 **API guardrails** (`backend/api_guardrails.py`): per-IP sliding-window rate limits (telemetry / admin / read),
 a 16 KB request-size limit, admin brute-force lockout (10 bad tokens in 15 min), security headers (CSP, frame-deny,

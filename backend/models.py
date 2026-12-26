@@ -165,7 +165,7 @@ class ApprovalRequest(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)  # last time an agent asked
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)  # starts the approval window
     action: Mapped[str] = mapped_column(String(20))  # quarantine
     device_id: Mapped[str] = mapped_column(String(64), index=True)
     reason: Mapped[str] = mapped_column(Text)
