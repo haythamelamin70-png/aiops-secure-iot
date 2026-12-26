@@ -1,6 +1,6 @@
 # Secure first deployment — warehouse project
 
-This is a checklist, not proof that a cloud server is running. Do not create resources, enable automatic deployment or run an upgrade without the project owner's approval.
+This is a checklist, not proof that a cloud server is running. Do not create resources, enable deployment or run an upgrade without the project owner's approval.
 
 ## 1. What the security update changes
 
@@ -11,7 +11,7 @@ This is a checklist, not proof that a cloud server is running. Do not create res
 - Sensor messages must contain a relevant measurement. An identity by itself does not count as normal sensor data.
 - Agent-generated alerts cannot refresh the original rule-engine or security-gateway alert, and report text is checked for secrets.
 - Custom fault schedules now reach the simulated devices.
-- Both deployment modes install nightly backups. Automatic deployment requires the verified server host key.
+- Both deployment modes install nightly backups. Manual deployment requires the verified server host key.
 
 ## 2. What Haytham needs before the first cloud server
 
@@ -57,3 +57,5 @@ Do not display the server's entire .env file: it contains passwords and keys. Do
 - The actual server is running the approved GitHub revision.
 
 Do not treat demonstration firmware names, thresholds or vulnerability IDs as validated industrial safety limits or real device attestation. Real warehouse operation requires device integration, site-specific engineering review, access controls, monitoring and a separate security assessment.
+
+The advanced version uses a manual-only GitHub workflow: successful CI for the exact main commit plus an explicit DEPLOY confirmation. Configure production environment reviewers before enabling it.

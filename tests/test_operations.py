@@ -83,7 +83,7 @@ def test_run_budget_is_shared_across_threads(client, monkeypatch):
 
 
 def test_failed_run_is_recorded(client, monkeypatch):
-    def broken():
+    def broken(*_):
         raise RuntimeError("boom")
     monkeypatch.setattr(config, "AGENT_MODE", "auto")
     monkeypatch.setattr(runner, "resolve_mode", lambda: ("crewai", "test"))
