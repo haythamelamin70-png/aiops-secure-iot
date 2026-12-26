@@ -18,42 +18,51 @@ name: Deploy to OCI
 
 #   OCI_VM_HOST_KEY (required secret)    server key, e.g. "ssh-ed25519 AAAA..." from /etc/ssh/ssh_host_ed25519_key.pub
 #
-# Runs after the CI workflow succeeded for a push to main, so untested code is never deployed.
+# Manual deployment only: explicitly approve the tested main commit before dispatch.
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Name for this build's image tag; in build mode, the commit to deploy (default: this commit)"
-        required: false
+      confirm:
+        description: "Type DEPLOY to approve deployment of the current main commit"
+        required: true
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: deploy-oci
   cancel-in-progress: false
 
 jobs:
+  verify-ci:
+    if: vars.OCI_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' && inputs.confirm == 'DEPLOY'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success" \
+            --jq '.workflow_runs | length' | grep -Eq '^[1-9][0-9]*$'
+
   build-push:
+    needs: verify-ci
     if: >-
-      vars.OCI_DEPLOY_ENABLED == 'true' && vars.OCI_DEPLOY_MODE != 'build' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+      vars.OCI_DEPLOY_MODE != 'build'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
       - id: tag
         env:
-          TAG: ${{ inputs.tag || github.event.workflow_run.head_sha || github.sha }}
+          TAG: ${{ github.sha }}
         run: |
           [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]] || { echo "Invalid tag" >&2; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -95,7 +104,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
       - name: Configure SSH
         env:
           SSH_KEY: ${{ secrets.OCI_VM_SSH_KEY }}
@@ -122,10 +131,9 @@ jobs:
         run: curl -fsS --retry 10 --retry-delay 5 --retry-all-errors "http://$HOST/api/health"
 
   deploy-build-on-vm:
+    needs: verify-ci
     if: >-
-      vars.OCI_DEPLOY_ENABLED == 'true' && vars.OCI_DEPLOY_MODE == 'build' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+      vars.OCI_DEPLOY_MODE == 'build'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -143,7 +151,7 @@ jobs:
       - name: Check out this commit on the VM, build and roll out
         env:
           HOST: ${{ secrets.OCI_VM_HOST }}
-          SHA: ${{ inputs.tag || github.event.workflow_run.head_sha || github.sha }}
+          SHA: ${{ github.sha }}
         run: |
           [[ "$SHA" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]{0,127}$ ]] || { echo "Invalid commit" >&2; exit 1; }
           ssh -i ~/.ssh/id_deploy -o BatchMode=yes "ubuntu@$HOST" "sudo /opt/aiops/deploy.sh '$SHA'"

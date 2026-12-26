@@ -58,7 +58,7 @@ git push main ─► GitHub Actions ─► build amd64/arm64 ─► OCIR ─► 
 | `docker-compose.yml` | Local stack: PostgreSQL + backend + simulator |
 | `deploy/` | Production compose file, Caddy reverse proxy, `deploy.sh` used on the OCI VM, `backup.sh` (nightly database backup, newest 7 kept in `/opt/aiops/backups`; installed by `deploy.sh` in build mode), `enable-https.sh`, `copy-backup.ps1` (copies the newest backup to a Windows computer) |
 | `infra/terraform/` | OCI infrastructure: VCN, subnet, firewall, OCIR repositories, VM with cloud-init |
-| `.github/workflows/` | `ci.yml` (tests, Docker smoke test, rehearsal of the production deployment), `deploy-oci.yml` (after CI: push to OCIR, deploy to VM) |
+| `.github/workflows/` | `ci.yml` (tests, Docker smoke test, rehearsal of the production deployment), `deploy-oci.yml` (manual approval after CI: push to OCIR, deploy to VM) |
 
 ## Run with Docker (recommended)
 
@@ -106,10 +106,10 @@ GitHub setup (Settings → Secrets and variables → Actions):
 | Secret | `OCI_VM_SSH_KEY` | contents of the private key `aiops_deploy` |
 | Variable | `OCI_DEPLOY_ENABLED` | `true` |
 
-Every push to `main` then runs CI and, only if CI passes, builds `linux/amd64` + `linux/arm64` images tagged with the commit SHA,
-pushes them to OCIR, copies `deploy/` to the VM and runs `deploy.sh <sha>`, which pulls, restarts and waits
-for `/api/health`. The first boot of the VM happens before any image exists, so run the **Deploy to OCI**
-workflow once (Actions → Deploy to OCI → Run workflow) after setting the secrets.
+Every push to `main` runs CI but does **not** deploy. After the project owner's approval, run **Deploy to OCI**
+(Actions → Deploy to OCI → Run workflow, main branch, type `DEPLOY`). The workflow verifies successful push CI
+for the exact commit, builds `linux/amd64` + `linux/arm64` images, pushes them to OCIR, copies `deploy/` to the VM
+and runs `deploy.sh <sha>`. Configure required reviewers for the GitHub production environment as an additional safeguard.
 Required secret `OCI_VM_HOST_KEY`: the VM's public host key (`cat /etc/ssh/ssh_host_ed25519_key.pub`, first two words),
 so the workflow only ever connects to your VM.
 For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a certificate automatically). On a running VM in build mode use
@@ -128,8 +128,8 @@ For HTTPS, point a DNS name at the VM and set `site_address` (Caddy obtains a ce
    Admin token: `ssh -i $HOME\.ssh\aiops_oci ubuntu@<public-ip> "sudo grep ADMIN_TOKEN /opt/aiops/.env"`.
    Progress: `sudo tail -f /var/log/aiops-bootstrap.log`.
 5. Optional CrewAI + Claude: add `ANTHROPIC_API_KEY=` in `/opt/aiops/.env` (with `sudo`), then `sudo /opt/aiops/deploy.sh`.
-6. Continuous deployment: add secrets `OCI_VM_HOST`, `OCI_VM_SSH_KEY` and `OCI_VM_HOST_KEY` and variables `OCI_DEPLOY_ENABLED=true`,
-   `OCI_DEPLOY_MODE=build`. Each push to `main` that passes CI then checks out that commit on the VM, rebuilds and restarts.
+6. Manual deployment: add secrets `OCI_VM_HOST`, `OCI_VM_SSH_KEY` and `OCI_VM_HOST_KEY` and variables `OCI_DEPLOY_ENABLED=true`,
+   `OCI_DEPLOY_MODE=build`. After successful CI and owner approval, manually run the workflow with `DEPLOY` on `main`.
 
 ## Run without Docker (Windows / PowerShell)
 
@@ -319,3 +319,18 @@ Devices ENV-B02, CLD-C03 and PWR-E02 also start on firmware with known (fictiona
 | POST | `/api/alerts/{id}/ack\|resolve\|reopen`, `/api/recommendations/{id}/schedule\|done\|reopen`, `/api/agents/run` | admin |
 
 `-` means open only in development unless `REQUIRE_AUTH_FOR_READS=true`; production requires admin authentication. `/api/health` is always open.
+
+
+## Advanced investigation and guardrails
+
+The existing five CrewAI agents now receive a compact, independently generated evidence summary on each run.
+The new investigation panel shows the six-step plan, numerical facts from the database, up to ten source row IDs
+for each evidence category, and changes since the previous completed investigation. Model advice is separate from
+these observations. An independent risk review highlights a model report that understates known evidence.
+No recent trusted telemetry is explicitly shown as missing coverage, not a healthy warehouse.
+
+External model usage is limited by `AGENT_DAILY_CREW_RUN_LIMIT` (default 12 attempted crew runs per rolling 24 hours;
+0 disables model calls). Failed runs consume an attempt and the count survives restarts. This is a run ceiling,
+not a monetary spending guarantee. Configure a provider spending limit separately. Rule-based monitoring continues
+when the budget is exhausted. The existing per-agent time and iteration limits, action budgets, and human quarantine
+approval still apply. See [advanced investigation guide](docs/ADVANCED_WAREHOUSE.md).

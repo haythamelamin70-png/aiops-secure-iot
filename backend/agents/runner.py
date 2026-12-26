@@ -5,13 +5,14 @@ import json
 import logging
 import threading
 import traceback
+from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .. import config
 from ..database import session_scope
-from ..models import AgentRun, ApprovalRequest, utcnow
-from . import guardrails
+from ..models import AgentModelAttempt, AgentRun, ApprovalRequest, utcnow
+from . import guardrails, investigation
 from .crew import crewai_available, run_crewai
 from .rule_agents import run_rule_crew
 
@@ -67,14 +68,29 @@ def run_agents(trigger: str = "manual") -> int | None:
     try:
         mode, why = resolve_mode()
         with session_scope() as db:
+            requested_mode = mode
+            used = db.scalar(select(func.count()).select_from(AgentModelAttempt).where(
+                AgentModelAttempt.started_at >= utcnow() - timedelta(hours=24))) or 0
+            limit = config.AGENT_DAILY_CREW_RUN_LIMIT
+            budget_blocked = mode == "crewai" and used >= limit
+            if budget_blocked:
+                mode, why = "rules", "Daily model-run limit reached; rule-based monitoring continues."
             run = AgentRun(mode=mode, trigger=trigger, status="running", summary=why)
             db.add(run)
             db.flush()
             run_id = run.id
+            trace = investigation.collect(db, run_id)
+            if mode == "crewai":
+                db.add(AgentModelAttempt(run_id=run_id))
+                used += 1
+            trace["model_budget"] = {"requested_mode": requested_mode, "attempts_24h": used,
+                                     "limit_24h": limit, "blocked": budget_blocked}
         guardrails.start_run()
+        if budget_blocked:
+            guardrails.reject("model_budget", "Daily model-run limit reached; rule-based monitoring continues.")
         events: list[dict] = []
         try:
-            report = _validated(run_crewai() if mode == "crewai" else run_rule_crew())
+            report = _validated(run_crewai(trace) if mode == "crewai" else run_rule_crew())
             status, error = "completed", ""
         except Exception as exc:
             log.error("Agent run failed (%s)", type(exc).__name__)
@@ -93,6 +109,9 @@ def run_agents(trigger: str = "manual") -> int | None:
                     error += f"\nFallback also failed: {fallback_exc}"
         finally:
             events += guardrails.end_run()
+        if budget_blocked:
+            report["note"] = why
+        report["investigation"] = investigation.review(trace, report)
         report["guardrail_events"] = events
         report["waiting_for_approval"] = _waiting_for_approval()
         with session_scope() as db:

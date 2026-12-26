@@ -38,6 +38,7 @@ services:
       CORS_ORIGINS:
       # Optional tuning: passed through only when set in .env (defaults: backend/config.py)
       CREW_INTERVAL_SECONDS:
+      AGENT_DAILY_CREW_RUN_LIMIT:
       AGENT_MAX_ALERTS:
       AGENT_MAX_RECOMMENDATIONS:
       AGENT_MAX_QUARANTINES:

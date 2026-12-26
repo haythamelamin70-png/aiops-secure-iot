@@ -172,3 +172,12 @@ CREATE TABLE sensor_readings (
 CREATE INDEX ix_readings_device_time ON sensor_readings (device_id, recorded_at);
 CREATE INDEX ix_sensor_readings_recorded_at ON sensor_readings (recorded_at);
 CREATE INDEX ix_sensor_readings_anomaly_flag ON sensor_readings (anomaly_flag);
+
+
+CREATE TABLE agent_model_attempts (
+    id SERIAL NOT NULL,
+    run_id INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id) ON DELETE CASCADE,
+    started_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE INDEX ix_agent_model_attempts_started_at ON agent_model_attempts (started_at);
