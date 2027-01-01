@@ -83,6 +83,18 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
 .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
 .tabs button.active { background: var(--hover); border-color: var(--accent); font-weight: 600; }
 .err { color: var(--critical); font-size: 12.5px; }
+.workspace-nav {display:flex; gap:8px; flex-wrap:wrap;}
+.workspace-nav a {text-decoration:none; color:var(--accent); padding:6px 10px; border:1px solid var(--border); border-radius:7px;}
+.workspace-flow {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px;}
+.flow-stage {border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0;}
+.flow-stage strong {display:block;margin-bottom:6px;}
+.flow-stage p {margin:4px 0;color:var(--text-secondary);}
+.workspace-list {list-style:none;padding:0;margin:0;}
+.workspace-list li {padding:7px 0;border-bottom:1px solid var(--grid);overflow-wrap:anywhere;}
+.workspace-answer {white-space:pre-wrap;overflow-wrap:anywhere;background:var(--page);padding:12px;border-radius:8px;min-height:48px;}
+.workspace-input {width:100%;min-height:64px;resize:vertical;background:var(--surface-1);color:var(--text-primary);border:1px solid var(--border);border-radius:7px;font:inherit;padding:9px;}
+.workspace-heading {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;}
+@media(max-width:700px){.workspace-flow{grid-template-columns:1fr;}}
 </style>
 </head>
 <body>
@@ -99,7 +111,55 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
 </header>
 
 <main>
+  <nav class="workspace-nav" aria-label="Operator workspace">
+    <a href="#workspace">Visual tracker</a><a href="#assistant">Ask Claude</a>
+    <a href="#communications">Communications</a><a href="#feedback">Feedback</a>
+    <a href="#security-card">Security</a><a href="#workspace-settings">Settings</a>
+    <a href="#telemetry-card">Live sensors</a><a href="#agent-report-card">AI report</a>
+  </nav>
   <div class="row r-kpi" id="kpis"></div>
+  <section class="card" id="workspace">
+    <div class="workspace-heading"><h2>End-to-end visual tracker</h2><button id="workspace-reload">Refresh workspace</button></div>
+    <p class="hint">Requirements → Design → Implementation. Live database facts; individual agent progress is not tracked during a run.</p>
+    <div class="workspace-flow">
+      <div class="flow-stage"><strong>1. Input</strong><div id="workspace-input" aria-live="polite">Waiting for sign-in…</div></div>
+      <div class="flow-stage"><strong>2. Processing</strong><div id="workspace-processing">Waiting for sign-in…</div></div>
+      <div class="flow-stage"><strong>3. Output</strong><div id="workspace-output">Waiting for sign-in…</div><p><a href="#agent-report-card">Open incident report</a></p><p><a href="#approvals-card">Review approvals</a></p></div>
+    </div>
+    <details><summary>Recent workflow runs</summary><ul class="workspace-list" id="workspace-history"></ul></details>
+    <p class="err" id="workspace-error" role="status"></p>
+  </section>
+  <div class="row r-2e">
+    <section class="card" id="assistant">
+      <h2>Ask Claude about the warehouse</h2>
+      <p class="hint">Read-only Large Language Model (LLM) assistant. A question sends your text and a limited trusted sensor snapshot to Claude. Do not enter secrets. Each request may incur model costs.</p>
+      <textarea class="workspace-input" id="assistant-question" maxlength="600" aria-label="Question for Claude" placeholder="For example: What should I investigate first?"></textarea>
+      <div class="controls"><button class="primary" id="assistant-ask" disabled>Ask Claude</button><span id="assistant-budget" class="muted">Checking availability…</span></div>
+      <div class="workspace-answer" id="assistant-answer" role="status">Ask a question to receive advisory analysis. No equipment commands are available.</div>
+    </section>
+    <section class="card" id="communications">
+      <h2>Communications</h2><p class="hint">Private operator log for shift handover. Records stay in the database; no email or external messages are sent.</p>
+      <textarea id="communication-text" class="workspace-input" maxlength="1000" aria-label="Operator message" placeholder="Record an observation or handover note"></textarea>
+      <button id="communication-save">Save message</button><p id="communication-status" role="status" class="muted"></p>
+      <ul id="communication-list" class="workspace-list"></ul>
+    </section>
+  </div>
+  <div class="row r-2e">
+    <section class="card" id="feedback">
+      <h2>Feedback on AI reports</h2>
+      <p class="hint">Feedback is saved for human review, not sent to the model or used for automatic retraining.</p>
+      <div class="controls"><label for="feedback-run">Completed report</label><select id="feedback-run"></select>
+      <label for="feedback-rating">Rating</label><select id="feedback-rating"><option value="helpful">Helpful</option><option value="not_helpful">Needs improvement</option></select></div>
+      <textarea id="feedback-text" class="workspace-input" maxlength="1000" aria-label="Feedback" placeholder="What was useful or needs correcting?"></textarea>
+      <button id="feedback-save">Save feedback</button><p id="feedback-status" class="muted" role="status"></p>
+      <ul id="feedback-list" class="workspace-list"></ul>
+    </section>
+    <section class="card" id="workspace-settings">
+      <h2>Settings</h2><p class="hint">Server safety settings are read-only. Change the refresh speed for this browser only.</p>
+      <div class="controls"><label for="refresh-speed">Dashboard refresh</label><select id="refresh-speed"><option value="5000">5 seconds</option><option value="15000">15 seconds</option><option value="30000">30 seconds</option></select></div>
+      <ul class="workspace-list" id="workspace-config"></ul>
+    </section>
+  </div>
 
   <section class="card" id="approvals-card">
     <h2>Waiting for your decision <span id="approvals-count"></span></h2>
@@ -110,7 +170,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
   </section>
 
   <div class="row r-2">
-    <section class="card">
+    <section class="card" id="telemetry-card">
       <h2>Live telemetry</h2>
       <p class="hint">Per zone (≤4 devices per chart). Hollow red rings mark readings the AIOps engine flagged as anomalous.</p>
       <div class="controls">
@@ -141,7 +201,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
   </div>
 
   <div class="row r-2e">
-    <section class="card">
+    <section class="card" id="agent-report-card">
       <h2>AI agent incident report</h2>
       <p class="hint" id="agent-mode"></p>
       <div id="agent-report" class="report"><span class="muted">No agent run yet.</span></div>
@@ -538,6 +598,71 @@ document.getElementById("logout").onclick = async () => {
   try { await post("/api/session/logout"); location.assign("/"); }
   catch (e) { alert("Sign-out failed: " + e.message); }
 };
+const ws = id => document.getElementById(id);
+let refreshDelay = 5000, workspaceLast = 0, workspaceBusy = false, asking = false, assistantAvailable = false;
+try { const saved = Number(localStorage.getItem("aiops-refresh-ms")); if ([5000,15000,30000].includes(saved)) refreshDelay = saved; } catch (_) {}
+ws("refresh-speed").value = String(refreshDelay);
+ws("refresh-speed").onchange = () => { refreshDelay = Number(ws("refresh-speed").value); try { localStorage.setItem("aiops-refresh-ms",String(refreshDelay)); } catch (_) {} };
+function listItems(id, values) {
+  const target = ws(id); target.replaceChildren();
+  for (const value of values) { const li = document.createElement("li"); li.textContent = value; target.append(li); }
+}
+function stage(id, values) {
+  const target = ws(id); target.replaceChildren();
+  for (const value of values) { const p = document.createElement("p"); p.textContent = value; target.append(p); }
+}
+async function refreshWorkspace(force=false) {
+  if (workspaceBusy || (!force && Date.now()-workspaceLast < 15000)) return;
+  workspaceBusy = true;
+  try {
+    const d = await get("/api/workspace/overview"), s=d.snapshot, t=d.tracker, c=d.settings;
+    stage("workspace-input", [s.registered_devices+" registered devices", s.reporting_devices_15m+" reporting devices in 15 min",
+      s.trusted_readings_15m+" trusted readings in 15 min", s.unknown_device_attempts_1h+" unknown-device attempts in 1 h",
+      s.failed_auth_1h+" failed authentications in 1 h"]);
+    stage("workspace-processing", ["Run: "+(t.run_id ? "#"+t.run_id+" · "+t.status : "Not started"),
+      "Mode: "+(t.mode||"—"), ...t.agents.map(a=>a.role+": "+a.status), "Guardrails: human approval "+(c.human_approval?"required":"not enabled")]);
+    stage("workspace-output", ["Effective risk: "+(t.risk||"unknown"), "Review: "+t.review,
+      s.open_critical_alerts+" open critical alerts", s.pending_approvals+" pending human approvals"]);
+    listItems("workspace-history", d.history.map(r=>"#"+r.id+" · "+r.mode+" · "+r.status+" · "+(r.risk||"unknown")+" · "+fmtTime(r.time)));
+    listItems("communication-list", d.notes.filter(n=>n.kind==="message").map(n=>new Date(n.time).toLocaleString()+" — "+n.text));
+    listItems("feedback-list", d.notes.filter(n=>n.kind==="feedback").map(n=>"Report #"+n.run_id+" · "+n.rating+" — "+n.text));
+    const select=ws("feedback-run"), prev=select.value;
+    select.replaceChildren();
+    for (const r of d.history.filter(r=>r.status==="completed")) { const o=document.createElement("option");o.value=r.id;o.textContent="Report #"+r.id;select.append(o); }
+    if ([...select.options].some(o=>o.value===prev)) select.value=prev;
+    ws("feedback-save").disabled=!select.options.length;
+    listItems("workspace-config", ["Agent mode: "+c.agent_mode,"Model: "+c.model,
+      "Human approval: "+(c.human_approval?"required":"not enabled"),"Crew model-run limit: "+c.crew_daily_limit+" per 24 h",
+      "Automatic agent interval: "+c.automatic_agent_interval_seconds+" seconds","Communications: "+c.communications]);
+    assistantAvailable=c.assistant_available && c.assistant_used<c.assistant_daily_limit;
+    ws("assistant-budget").textContent=c.assistant_available ? c.assistant_used+" / "+c.assistant_daily_limit+" questions used in 24 h" : "Claude assistant not enabled";
+    ws("assistant-ask").disabled=asking||!assistantAvailable;
+    ws("workspace-error").textContent=""; workspaceLast=Date.now();
+  } catch(e) {
+    ws("workspace-error").textContent=e.message; ws("assistant-ask").disabled=true;
+    for(const id of ["workspace-input","workspace-processing","workspace-output"]) stage(id,["Workspace unavailable"]);
+    for(const id of ["workspace-history","communication-list","feedback-list","workspace-config"]) listItems(id,[]);
+  } finally {workspaceBusy=false;}
+}
+ws("workspace-reload").onclick=()=>refreshWorkspace(true);
+ws("assistant-ask").onclick=async()=>{
+  const q=ws("assistant-question").value.trim(); if(!q || asking || !assistantAvailable) return;
+  asking=true; ws("assistant-ask").disabled=true; ws("assistant-answer").textContent="Waiting for Claude…";
+  try {const d=await post("/api/workspace/ask",{question:q});ws("assistant-answer").textContent=d.answer+"\n\nAdvisory only — "+d.source;}
+  catch(e){ws("assistant-answer").textContent=e.message;}
+  finally {asking=false; await refreshWorkspace(true); ws("assistant-ask").disabled=!assistantAvailable;}
+};
+async function saveWorkspaceNote(kind){
+  const feedback=kind==="feedback", field=ws(feedback?"feedback-text":"communication-text"),
+    button=ws(feedback?"feedback-save":"communication-save"), status=ws(feedback?"feedback-status":"communication-status");
+  const body={kind,text:field.value.trim()};if(!body.text){status.textContent="Enter a note first.";return;}
+  if(feedback) {body.rating=ws("feedback-rating").value; body.run_id=Number(ws("feedback-run").value);if(!body.run_id)return;}
+  button.disabled=true;try {await post("/api/workspace/notes",body);field.value="";status.textContent="Saved.";await refreshWorkspace(true);}
+  catch(e){status.textContent=e.message;} finally {button.disabled=feedback&&!ws("feedback-run").options.length;}
+}
+ws("feedback-save").onclick=()=>saveWorkspaceNote("feedback");
+ws("communication-save").onclick=()=>saveWorkspaceNote("message");
+
 async function start() {
   const code = new URLSearchParams(location.hash.slice(1)).get("login");
   if (location.hash) history.replaceState(null, "", location.pathname);
@@ -547,7 +672,8 @@ async function start() {
   }
   (async function loop() {
     await refresh();
-    setTimeout(loop, 5000);
+    if (!needToken) await refreshWorkspace();
+    setTimeout(loop, refreshDelay);
   })();
 }
 start();
