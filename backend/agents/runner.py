@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from .. import config
 from ..database import session_scope
 from ..models import AgentModelAttempt, AgentRun, ApprovalRequest, utcnow
-from . import guardrails, investigation
+from . import guardrails, investigation, intelligence
 from .crew import crewai_available, run_crewai
 from .rule_agents import run_rule_crew
 
@@ -80,6 +80,7 @@ def run_agents(trigger: str = "manual") -> int | None:
             db.flush()
             run_id = run.id
             trace = investigation.collect(db, run_id)
+            trace['intelligence'] = intelligence.enrich(db, trace, run_id)
             if mode == "crewai":
                 db.add(AgentModelAttempt(run_id=run_id))
                 used += 1
@@ -112,6 +113,8 @@ def run_agents(trigger: str = "manual") -> int | None:
         if budget_blocked:
             report["note"] = why
         report["investigation"] = investigation.review(trace, report)
+        report["intelligence"] = {**trace["intelligence"], "evaluation": intelligence.evaluate(report["investigation"], report)}
+        report["investigation"].pop("intelligence", None)
         report["guardrail_events"] = events
         report["waiting_for_approval"] = _waiting_for_approval()
         with session_scope() as db:

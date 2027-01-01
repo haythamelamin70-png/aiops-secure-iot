@@ -200,3 +200,52 @@ class AgentModelAttempt(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), unique=True)
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class DashboardCredential(Base):
+    """Hashed browser sessions and one-use login grants; no raw secrets at rest."""
+    __tablename__ = "dashboard_credentials"
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class OperatorNote(Base):
+    __tablename__ = "operator_notes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    text: Mapped[str] = mapped_column(Text)
+    rating: Mapped[str] = mapped_column(String(12), default="")
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class AssistantAttempt(Base):
+    __tablename__ = "assistant_attempts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class LearningDecision(Base):
+    """Human-approved predefined review focus; never arbitrary instructions or model updates."""
+    __tablename__ = "learning_decisions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    feedback_id: Mapped[int] = mapped_column(Integer, unique=True)
+    focus: Mapped[str] = mapped_column(String(24))
+
+
+class IoTObservation(Base):
+    """Pseudonymous, unverified LAN advertisement observed by an authenticated gateway."""
+    __tablename__ = "iot_observations"
+    __table_args__ = (UniqueConstraint("gateway_id", "fingerprint", "protocol", name="uq_iot_observation"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    gateway_id: Mapped[str] = mapped_column(ForeignKey("devices.device_id", ondelete="CASCADE"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    protocol: Mapped[str] = mapped_column(String(12))
+    service_hint: Mapped[str] = mapped_column(String(24))
+    first_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    sightings: Mapped[int] = mapped_column(Integer, default=1)
+    review_status: Mapped[str] = mapped_column(String(12), default="pending")
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

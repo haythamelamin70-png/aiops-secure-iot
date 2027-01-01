@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIOps Secure IoT — Public dashboard</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#111820;color:#f3f6fa}body{max-width:1100px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}h1{font-size:1.5rem;margin:0}p{color:#acbdd0}a{color:#a5d7ff}section{background:#1b2632;border:1px solid #33475a;border-radius:12px;padding:18px;margin-top:20px}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:10px;border-bottom:1px solid #33475a}th{color:#b4c9dc;font-weight:600}td{font-variant-numeric:tabular-nums}.scroll{overflow:auto}.ok{color:#85dfad}.muted{color:#a9b6c5}.status{font-size:1.2rem;font-weight:600}
+</style></head>
+<body>
+<header><h1>AIOps Secure IoT — Public dashboard</h1><a href="/admin">Private administrator dashboard →</a></header>
+<p>Live simulated warehouse readings. Read-only demonstration; security details, reports and AI controls are private.</p>
+<section><div class="status" id="status" role="status">Connecting…</div><p id="updated"></p><div class="scroll"><table><thead><tr><th>Sensor</th><th>Status</th><th>Temperature (°C)</th><th>Humidity (%)</th><th>Voltage (V)</th><th>Vibration (mm/s)</th></tr></thead><tbody id="readings"></tbody></table></div></section>
+<script>
+const fmt = v => typeof v === "number" && Number.isFinite(v) ? v.toFixed(1) : "—";
+async function refresh(){
+  try {
+    const res=await fetch("/api/public/demo",{cache:"no-store"});
+    if(!res.ok)throw Error("Unavailable");
+    const data=await res.json(), table=document.getElementById("readings");
+    table.replaceChildren();
+    for(const s of data.sensors){
+      const row=table.insertRow();
+      for(const v of [s.sensor,s.reporting?"Reporting":"No recent reading",fmt(s.temperature_c),fmt(s.humidity_pct),fmt(s.voltage_v),fmt(s.vibration_mm_s)])row.insertCell().textContent=v;
+    }
+    document.getElementById("status").textContent=data.sensors.filter(s=>s.reporting).length+" / "+data.sensors.length+" demo sensors reporting";
+    document.getElementById("updated").textContent="Updated "+new Date().toLocaleTimeString();
+  } catch(e){document.getElementById("status").textContent="Readings unavailable";document.getElementById("updated").textContent="Will retry automatically.";}
+  setTimeout(refresh,15000);
+}
+refresh();
+</script>
+</body></html>

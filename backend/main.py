@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import api_guardrails, approvals, config, detection, security
+from . import api_guardrails, approvals, config, detection, security, dashboard_session, workspace, iot_discovery
 from .agents.guardrails import QUARANTINE_RELEASED, clean_text
 from .agents.runner import close_interrupted_runs, resolve_mode, run_agents
 from .database import engine, get_db, session_scope
@@ -43,6 +43,8 @@ def _housekeeping(purge: bool) -> None:
         security.purge_old_nonces(db)
         detection.resolve_stale_alerts(db)
         approvals.expire_old(db)
+        if purge:
+            iot_discovery.purge(db)
         if purge and (removed := detection.purge_old_data(db)):
             log.info("Data retention: removed %d old rows", removed)
     if gone:
@@ -95,8 +97,9 @@ async def lifespan(_app: FastAPI):
 
 
 _docs = config.APP_ENV != "production"
-app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.4.0", lifespan=lifespan,
+app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.7.0", lifespan=lifespan,
               docs_url="/docs" if _docs else None, redoc_url=None, openapi_url="/openapi.json" if _docs else None)
+app.include_router(dashboard_session.router)
 app.add_middleware(api_guardrails.GuardrailMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET", "POST"],
                    allow_headers=["Content-Type", "X-Admin-Token", "X-Device-Id", "X-API-Key", "X-Timestamp",
@@ -107,6 +110,8 @@ def require_admin(request: Request, x_admin_token: Optional[str] = Header(defaul
     ip = api_guardrails.client_ip(request)
     if api_guardrails.admin_locked(ip):
         raise HTTPException(status_code=429, detail="Too many invalid admin tokens; try again later.")
+    if not x_admin_token and dashboard_session.browser_authorized(request):
+        return
     if config.ADMIN_TOKEN and not (
             x_admin_token and hmac.compare_digest(x_admin_token.encode(), config.ADMIN_TOKEN.encode())):
         if x_admin_token:  # a missing token is not a guess
@@ -120,6 +125,10 @@ def require_read(request: Request, x_admin_token: Optional[str] = Header(default
     if config.APP_ENV == "production" or config.REQUIRE_AUTH_FOR_READS:
         require_admin(request, x_admin_token)
 
+
+app.include_router(workspace.router, dependencies=[Depends(require_admin)])
+app.include_router(iot_discovery.ingest_router)
+app.include_router(iot_discovery.admin_router, dependencies=[Depends(require_admin)])
 
 READ = [Depends(require_read)]
 RowId = Annotated[int, Path(ge=1, le=2**31 - 1)]  # range of the database's integer primary keys
@@ -274,6 +283,8 @@ def _ingest_sync(body: bytes, ip: str, device_id: str, api_key: str, ts: str, no
             return JSONResponse(status_code=422, content={"status": "rejected", "reason": "invalid_payload",
                                                           "detail": str(exc)[:300]})
         device = res.device
+        if device.device_type == iot_discovery.GATEWAY_TYPE:
+            return JSONResponse(status_code=403, content={"status": "rejected", "reason": "use_discovery_endpoint"})
         if payload.device_id != device.device_id:
             security.record_event(db, device.device_id, ip, False, "identity_mismatch")
             detection.raise_alert(db, device_id=device.device_id, severity="critical", category="security",
@@ -560,6 +571,32 @@ def health(db: Session = Depends(get_db)):
     return {"status": "ok", "database": engine.dialect.name, "time": iso(utcnow())}
 
 
+# Only known simulated device IDs and approved measurement fields are public.
+# Never expose raw telemetry records, device credentials, reports, or security findings.
+DEMO_IDS = ("ENV-A01", "ENV-A02", "ENV-B01", "ENV-B02", "CLD-C01", "CLD-C02", "CLD-C03",
+            "MTR-D01", "MTR-D02", "MTR-D03", "PWR-E01", "PWR-E02")
+
+@app.get("/api/public/demo", tags=["public"])
+def public_demo(db: Session = Depends(get_db)):
+    rows = []
+    since = utcnow() - timedelta(minutes=15)
+    for idx, did in enumerate(DEMO_IDS, 1):
+        r = db.execute(select(SensorReading.temperature_c, SensorReading.humidity_pct,
+                              SensorReading.supply_voltage_v, SensorReading.vibration_mm_s)
+                       .where(SensorReading.device_id == did, SensorReading.trusted.is_(True),
+                              SensorReading.recorded_at >= since)
+                       .order_by(SensorReading.recorded_at.desc()).limit(1)).first()
+        rows.append({"sensor": f"Demo sensor {idx}", "reporting": r is not None,
+                     "temperature_c": r[0] if r else None, "humidity_pct": r[1] if r else None,
+                     "voltage_v": r[2] if r else None, "vibration_mm_s": r[3] if r else None})
+    return {"simulated": True, "sensors": rows}
+
+
 @app.get("/", include_in_schema=False)
 def dashboard():
-    return FileResponse(DASHBOARD, headers={"Cache-Control": "no-cache"})
+    return FileResponse(DASHBOARD.parent / "public.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_dashboard():
+    return FileResponse(DASHBOARD, headers={"Cache-Control": "no-store"})

@@ -10,3 +10,5 @@ jinja2>=3.1              # crewai 1.15.53 imports it but does not declare it
 psycopg[binary]>=3.2
 # Optional MySQL driver:
 # pymysql>=1.1           # MySQL       (DATABASE_URL=mysql+pymysql://...)
+
+mcp>=1.0,<2.0             # local, read-only Model Context Protocol server

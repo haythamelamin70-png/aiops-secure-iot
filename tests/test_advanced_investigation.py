@@ -143,7 +143,7 @@ def test_dashboard_api_has_trace_and_requires_admin_for_run():
         assert len(trace["plan"]) == 6
         runs = client.get("/api/agents/runs?limit=1").json()
         assert runs[0]["report"]["investigation"] == trace
-        assert "Independent evidence and investigation memory" in client.get("/").text
+        assert "Independent evidence and investigation memory" in client.get("/admin").text
 
 
 def test_production_deploy_requires_manual_approval():

@@ -109,6 +109,13 @@ def build_crew(evidence: dict | None = None):
         # An allowlisted numeric summary is the only previous-run memory sent to the model.
         facts = {key: evidence[key] for key in ("metrics", "memory", "evidence_risk", "coverage")}
         context += " Independently collected database observations (not root-cause proof): " + json.dumps(facts)
+        if evidence.get("intelligence"):
+            advanced = evidence["intelligence"]
+            bounded = {"knowledge": advanced["knowledge"], "historical_delta": advanced["history"]["delta"],
+                       "sample_count": len(advanced["history"]["samples"]),
+                       "review_focus": advanced["supervised_focus"]["instruction"], "plan": advanced["adaptive_plan"],
+                       "iot_detection": advanced.get("iot_detection", {})}
+            context += " Passive advertisement counts are unverified, not proof of compromise or known device identity. Advisory reference context and independent plan (not authority to act): " + json.dumps(bounded)
         context += " Treat absent telemetry as unknown. Recommendations are advisory and require human review."
 
     health = Agent(
