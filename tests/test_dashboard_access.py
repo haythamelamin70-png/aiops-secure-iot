@@ -33,7 +33,7 @@ def test_public_and_private_dashboard(monkeypatch):
         for sensor in payload["sensors"]:
             assert set(sensor) == {"sensor", "reporting", "temperature_c", "humidity_pct", "voltage_v", "vibration_mm_s"}
             assert sensor["sensor"].startswith("Demo sensor ")
-        for path in ("/api/summary", "/api/agents/runs"):
+        for path in ("/api/summary", "/api/agents/runs", "/api/workspace/overview"):
             assert c.get(path).status_code == 401
         assert c.post("/api/agents/run").status_code == 401
         code = dashboard_session.issue_login()
@@ -44,6 +44,10 @@ def test_public_and_private_dashboard(monkeypatch):
         assert all(flag in cookie for flag in ("__host-aiops-session", "secure", "httponly", "samesite=strict"))
         assert c.post("/api/session/exchange", json={"code": code}, headers=ORIGIN).status_code == 401
         assert c.get("/api/summary").status_code == 200
+        assert c.get("/api/workspace/overview").status_code == 200
+        note = {"kind": "message", "text": "Private operator note"}
+        assert c.post("/api/workspace/notes", json=note).status_code == 401
+        assert c.post("/api/workspace/notes", json=note, headers=ORIGIN).status_code == 201
         assert c.post("/api/agents/run").status_code == 401
         assert c.post("/api/agents/run", headers={**ORIGIN, "Origin": "https://other.example"}).status_code == 401
         assert c.post("/api/v1/devices/register", headers=ORIGIN, json={"device_id": "TEST-SESSION"}).status_code == 401
