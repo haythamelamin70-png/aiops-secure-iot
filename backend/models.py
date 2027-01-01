@@ -233,3 +233,19 @@ class LearningDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     feedback_id: Mapped[int] = mapped_column(Integer, unique=True)
     focus: Mapped[str] = mapped_column(String(24))
+
+
+class IoTObservation(Base):
+    """Pseudonymous, unverified LAN advertisement observed by an authenticated gateway."""
+    __tablename__ = "iot_observations"
+    __table_args__ = (UniqueConstraint("gateway_id", "fingerprint", "protocol", name="uq_iot_observation"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    gateway_id: Mapped[str] = mapped_column(ForeignKey("devices.device_id", ondelete="CASCADE"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    protocol: Mapped[str] = mapped_column(String(12))
+    service_hint: Mapped[str] = mapped_column(String(24))
+    first_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    sightings: Mapped[int] = mapped_column(Integer, default=1)
+    review_status: Mapped[str] = mapped_column(String(12), default="pending")
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
