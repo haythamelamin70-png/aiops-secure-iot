@@ -57,7 +57,7 @@ def test_workspace(monkeypatch):
         assert response.status_code == 200 and response.json()["advisory"] is True
         assert config.ADMIN_TOKEN not in str(observed)
         assert "Handover note" not in str(observed)
-        assert set(observed[0][1]) == {"current_counts", "recent_demo_readings", "window_minutes"}
+        assert set(observed[0][1]) == {"current_counts", "recent_demo_readings", "window_minutes", "historical_evidence", "references", "knowledge_domain", "review_focus"}
         assert client.post(url + "/ask", headers=headers, json={"question": "Again?"}).status_code == 429
         assert len(observed) == 1
         api_guardrails.limiter.reset()
