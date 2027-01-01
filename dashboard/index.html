@@ -112,7 +112,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
 
 <main>
   <nav class="workspace-nav" aria-label="Operator workspace">
-    <a href="#workspace">Visual tracker</a><a href="#intelligence">Intelligence &amp; memory</a><a href="#assistant">Ask Claude</a>
+    <a href="#workspace">Visual tracker</a><a href="#iot-discovery">IoT detection</a><a href="#intelligence">Intelligence &amp; memory</a><a href="#assistant">Ask Claude</a>
     <a href="#communications">Communications</a><a href="#feedback">Feedback</a>
     <a href="#security-card">Security</a><a href="#workspace-settings">Settings</a>
     <a href="#telemetry-card">Live sensors</a><a href="#agent-report-card">AI report</a>
@@ -128,6 +128,18 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
     </div>
     <details><summary>Recent workflow runs</summary><ul class="workspace-list" id="workspace-history"></ul></details>
     <p class="err" id="workspace-error" role="status"></p>
+  </section>
+  <section class="card" id="iot-discovery">
+    <div class="workspace-heading"><h2>IoT device detection</h2><button id="iot-refresh">Refresh detection</button></div>
+    <p class="hint">Registered equipment and signed gateway observations are separate. Passive mDNS/SSDP hints are not verified device identities, nor evidence of an attack.</p>
+    <div id="iot-coverage" class="muted" role="status">Waiting for sign-in…</div>
+    <div class="workspace-flow">
+      <div class="flow-stage"><strong>Registered equipment</strong><div id="iot-registered"></div></div>
+      <div class="flow-stage"><strong>Passive LAN discovery</strong><div id="iot-passive"></div></div>
+      <div class="flow-stage"><strong>Human review</strong><div id="iot-review"></div></div>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table id="iot-table"><thead><tr><th>Gateway</th><th>Observation</th><th>Protocol</th><th>Service hint</th><th>Sightings</th><th>Last seen</th><th>Review</th></tr></thead><tbody id="iot-rows"></tbody></table></div>
+    <p class="hint" id="iot-status" role="status"></p>
   </section>
   <div class="row r-2e">
     <section class="card" id="assistant">
@@ -646,13 +658,14 @@ async function refreshWorkspace(force=false) {
   workspaceBusy = true;
   try {
     const d = await get("/api/workspace/overview"), s=d.snapshot, t=d.tracker, c=d.settings;
+    const discovery=d.iot_detection;
     stage("workspace-input", [s.registered_devices+" registered devices", s.reporting_devices_15m+" reporting devices in 15 min",
       s.trusted_readings_15m+" trusted readings in 15 min", s.unknown_device_attempts_1h+" unknown-device attempts in 1 h",
-      s.failed_auth_1h+" failed authentications in 1 h"]);
+      s.failed_auth_1h+" failed authentications in 1 h", discovery.observed_advertisements_1h+" unverified LAN hints in 1 h"]);
     stage("workspace-processing", ["Run: "+(t.run_id ? "#"+t.run_id+" · "+t.status : "Not started"),
       "Mode: "+(t.mode||"—"), ...t.agents.map(a=>a.role+": "+a.status), "Guardrails: human approval "+(c.human_approval?"required":"not enabled")]);
     stage("workspace-output", ["Effective risk: "+(t.risk||"unknown"), "Review: "+t.review,
-      s.open_critical_alerts+" open critical alerts", s.pending_approvals+" pending human approvals"]);
+      s.open_critical_alerts+" open critical alerts", s.pending_approvals+" pending human approvals", discovery.pending_review_1h+" recent discovery records for review"]);
     listItems("workspace-history", d.history.map(r=>"#"+r.id+" · "+r.mode+" · "+r.status+" · "+(r.risk||"unknown")+" · "+fmtTime(r.time)));
     listItems("communication-list", d.notes.filter(n=>n.kind==="message").map(n=>new Date(n.time).toLocaleString()+" — "+n.text));
     listItems("feedback-list", d.notes.filter(n=>n.kind==="feedback").map(n=>"Report #"+n.run_id+" · "+n.rating+" — "+n.text));
@@ -678,13 +691,40 @@ async function refreshWorkspace(force=false) {
     assistantAvailable=c.assistant_available && c.assistant_used<c.assistant_daily_limit;
     ws("assistant-budget").textContent=c.assistant_available ? c.assistant_used+" / "+c.assistant_daily_limit+" questions used in 24 h" : "Claude assistant not enabled";
     ws("assistant-ask").disabled=asking||preparingMedia||!assistantAvailable;
-    ws("workspace-error").textContent=""; workspaceLast=Date.now();
+    ws("workspace-error").textContent=""; workspaceLast=Date.now(); await refreshIoT();
   } catch(e) {
     ws("workspace-error").textContent=e.message; ws("assistant-ask").disabled=true;
     for(const id of ["workspace-input","workspace-processing","workspace-output"]) stage(id,["Workspace unavailable"]);
     for(const id of ["workspace-history","communication-list","feedback-list","workspace-config"]) listItems(id,[]);
   } finally {workspaceBusy=false;}
 }
+let iotBusy=false;
+async function refreshIoT(){
+  if(iotBusy)return;iotBusy=true;
+  try{
+    const data=await get("/api/discovery/overview"),s=data.summary;
+    ws("iot-coverage").textContent=s.gateways_recently_reporting?"Gateway heartbeat received. Coverage is limited to observed advertisements.":"No recent authorised gateway heartbeat. LAN detection is unavailable, not evidence of an empty network.";
+    stage("iot-registered",[s.registered_devices+" registered equipment",s.reporting_devices+" recently reporting",s.unknown_device_attempts_1h+" rejected unknown IDs in 1 h"]);
+    stage("iot-passive",[s.gateways_registered+" provisioned gateways",s.gateways_recently_reporting+" recently reporting",s.observed_advertisements_1h+" observation records in 1 h",...Object.entries(s.protocol_counts).map(([k,v])=>k+": "+v)]);
+    stage("iot-review",[s.pending_review_1h+" recent pending records",s.retained_pending_review+" retained pending records","Review does not enrol, trust or quarantine a device"]);
+    const body=ws("iot-rows");body.replaceChildren();
+    for(const r of data.observations){
+      const tr=body.insertRow();
+      for(const value of [r.gateway_id,r.fingerprint,r.protocol,r.service_hint,r.sightings,fmtTime(r.last_seen),r.review_status])tr.insertCell().textContent=value;
+      if(r.review_status==="pending"){
+        const cell=tr.cells[6];
+        for(const status of ["reviewed","dismissed"]){
+          const button=document.createElement("button");button.textContent=status==="reviewed"?"Mark reviewed":"Dismiss";button.className="small";
+          button.onclick=async()=>{button.disabled=true;try{await post("/api/discovery/observations/"+r.id+"/review",{status});ws("iot-status").textContent="Observation reviewed; identity remains unverified.";await refreshIoT();}catch(e){ws("iot-status").textContent=e.message;button.disabled=false;}};
+          cell.append(" ",button);
+        }
+      }
+    }
+    if(!data.observations.length){const cell=body.insertRow().insertCell();cell.colSpan=7;cell.textContent="No retained passive observations.";}
+  }catch(e){ws("iot-coverage").textContent="Detection unavailable: "+e.message;for(const id of ["iot-registered","iot-passive","iot-review"])stage(id,[]);ws("iot-rows").replaceChildren();}
+  finally{iotBusy=false;}
+}
+ws("iot-refresh").onclick=()=>refreshIoT();
 ws("workspace-reload").onclick=()=>refreshWorkspace(true);
 function canvasJpeg(source,w,h){
   const c=document.createElement("canvas");const scale=Math.min(1,768/Math.max(w,h));
