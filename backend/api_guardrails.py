@@ -23,7 +23,7 @@ def check_production_config() -> list[str]:
     if "*" in config.CORS_ORIGINS:
         problems.append("CORS_ORIGINS is '*' (set it to the dashboard origin)")
     if not config.AGENT_QUARANTINE_NEEDS_APPROVAL:
-        problems.append("AGENT_QUARANTINE_NEEDS_APPROVAL is off (agents act without a person)")
+        problems.append("AGENT_QUARANTINE_NEEDS_APPROVAL=false is unsupported; approval remains mandatory")
     return problems
 
 

@@ -149,11 +149,44 @@ def test_bad_decisions_are_refused(client):
     assert client.post("/api/approvals/1/reject", json={"note": "x" * 501}, headers=ADMIN).status_code == 422
 
 
-def test_approval_can_be_switched_off_but_is_reported(client, monkeypatch):
+def test_approval_cannot_be_switched_off(client, monkeypatch):
     monkeypatch.setattr(config, "AGENT_QUARANTINE_NEEDS_APPROVAL", False)
     assert any("AGENT_QUARANTINE_NEEDS_APPROVAL" in p for p in api_guardrails.check_production_config())
     _attack(client)
-    assert _ask() == f"{DEVICE} quarantined."
+    assert "sent for human approval" in _ask()
+    assert _status(client) != "quarantined"
+    (req,) = _waiting(client)
+    assert client.post(f"/api/approvals/{req['id']}/approve", headers=ADMIN).status_code == 200
+    assert _status(client) == "quarantined"
+
+
+def test_repeat_request_cannot_change_reviewed_proposal(client):
+    _attack(client)
+    _ask()
+    (before,) = _waiting(client)
+    assert "already waits" in tools.quarantine_device(DEVICE, "different reason", "different agent")
+    assert _waiting(client) == [before]
+    assert _status(client) != "quarantined"
+
+
+def test_expired_request_cannot_apply_without_housekeeping(client):
+    _attack(client)
+    _ask()
+    (req,) = _waiting(client)
+    with session_scope() as db:
+        db.get(ApprovalRequest, req["id"]).requested_at = utcnow() - timedelta(hours=config.APPROVAL_EXPIRE_HOURS + 1)
+    assert client.post(f"/api/approvals/{req['id']}/approve", headers=ADMIN).status_code == 409
+    assert _status(client) != "quarantined"
+
+
+def test_unsupported_action_never_executes(client):
+    with session_scope() as db:
+        r = ApprovalRequest(action="unknown", device_id=DEVICE, reason="test", evidence="test", source="test")
+        db.add(r)
+        db.flush()
+        rid = r.id
+    assert client.post(f"/api/approvals/{rid}/approve", headers=ADMIN).status_code == 409
+    assert _status(client) != "quarantined"
 
 
 def test_report_shows_what_is_still_waiting(client):

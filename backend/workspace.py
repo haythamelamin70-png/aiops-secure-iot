@@ -152,7 +152,7 @@ def overview(db: Session = Depends(get_db)):
                              "memory_count": len(advanced.get("history", {}).get("samples", [])),
                              "learning": intelligence.learning(db)},
             "settings": {"agent_mode": config.AGENT_MODE, "model": config.CREW_LLM_MODEL,
-                         "human_approval": config.AGENT_QUARANTINE_NEEDS_APPROVAL,
+                         "human_approval": True,
                          "crew_daily_limit": config.AGENT_DAILY_CREW_RUN_LIMIT,
                          "assistant_daily_limit": CHAT_LIMIT, "assistant_used": _budget_used(db),
                          "assistant_available": _chat_available(),

@@ -36,10 +36,10 @@ def last_rejection(db: Session, device_id: str):
 
 
 def request_quarantine(db: Session, *, device_id: str, reason: str, evidence: str, source: str) -> ApprovalRequest:
-    """Create a request, or refresh the one that is already waiting for this device."""
+    """Create a request or return the existing immutable proposal awaiting review."""
+    expire_old(db)
     req = pending_for(db, device_id)
     if req:
-        req.reason, req.evidence, req.requested_at = reason, evidence, utcnow()
         return req
     req = ApprovalRequest(action="quarantine", device_id=device_id, reason=reason, evidence=evidence, source=source)
     db.add(req)
@@ -68,13 +68,16 @@ def decide(db: Session, request_id: int, *, approve: bool, note: str, decided_fr
     expire_old(db)
     # The status check is part of the UPDATE, so two people deciding together cannot both succeed.
     changed = db.execute(update(ApprovalRequest).where(
-        ApprovalRequest.id == request_id, ApprovalRequest.status == "pending").values(
+        ApprovalRequest.id == request_id, ApprovalRequest.status == "pending",
+        ApprovalRequest.action == "quarantine").values(
         status="approved" if approve else "rejected", decided_at=utcnow(), decision_note=note,
         decided_from=decided_from)).rowcount
     req = db.get(ApprovalRequest, request_id, populate_existing=True)
     if req is None:
         raise DecisionError(404, "approval request not found")
     if not changed:
+        if req.action != "quarantine":
+            raise DecisionError(409, "unsupported approval action")
         raise DecisionError(409, f"this request is already {req.status}")
     if approve:
         device = db.scalar(select(Device).where(Device.device_id == req.device_id))
@@ -103,10 +106,12 @@ def expire_old(db: Session) -> int:
     if config.APPROVAL_EXPIRE_HOURS <= 0:
         return 0
     cutoff = utcnow() - timedelta(hours=config.APPROVAL_EXPIRE_HOURS)
-    old = db.scalars(select(ApprovalRequest).where(
-        ApprovalRequest.status == "pending", ApprovalRequest.requested_at < cutoff)).all()
-    for req in old:
-        req.status, req.decided_at = "expired", utcnow()
-        _close_waiting_alert(db, req.device_id)
+    # Atomic conditional transition: expiry cannot overwrite an approval made concurrently.
+    old = db.execute(update(ApprovalRequest).where(
+        ApprovalRequest.status == "pending", ApprovalRequest.requested_at <= cutoff
+    ).values(status="expired", decided_at=utcnow()).returning(ApprovalRequest.device_id)).scalars().all()
+    for device_id in set(old):
+        if not pending_for(db, device_id):
+            _close_waiting_alert(db, device_id)
     db.flush()
     return len(old)
