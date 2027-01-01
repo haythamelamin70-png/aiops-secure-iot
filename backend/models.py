@@ -200,3 +200,11 @@ class AgentModelAttempt(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), unique=True)
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class DashboardCredential(Base):
+    """Hashed browser sessions and one-use login grants; no raw secrets at rest."""
+    __tablename__ = "dashboard_credentials"
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
