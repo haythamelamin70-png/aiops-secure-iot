@@ -224,3 +224,12 @@ class AssistantAttempt(Base):
     __tablename__ = "assistant_attempts"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class LearningDecision(Base):
+    """Human-approved predefined review focus; never arbitrary instructions or model updates."""
+    __tablename__ = "learning_decisions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    feedback_id: Mapped[int] = mapped_column(Integer, unique=True)
+    focus: Mapped[str] = mapped_column(String(24))
