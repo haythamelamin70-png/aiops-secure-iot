@@ -105,9 +105,11 @@ class GuardrailMiddleware(BaseHTTPMiddleware):
         # 1. Request size limit (telemetry and admin writes are small JSON documents)
         if method in ("POST", "PUT", "PATCH"):
             length = request.headers.get("content-length")
-            if length is None and path.startswith("/api/v1/telemetry"):
+            if length is None and (path.startswith("/api/v1/telemetry") or path == "/api/workspace/ask"):
                 return JSONResponse({"status": "rejected", "reason": "length_required"}, status_code=411)
-            if length is not None and (not length.isdigit() or int(length) > config.MAX_BODY_BYTES):
+            # Only the private multimodal assistant permits a larger, bounded JSON body.
+            limit_bytes = max(config.MAX_BODY_BYTES, 180000) if path == "/api/workspace/ask" else config.MAX_BODY_BYTES
+            if length is not None and (not length.isdigit() or int(length) > limit_bytes):
                 return JSONResponse({"status": "rejected", "reason": "payload_too_large"}, status_code=413)
 
         # 2. Rate limits per source IP
@@ -134,7 +136,7 @@ class GuardrailMiddleware(BaseHTTPMiddleware):
             h.setdefault("Content-Security-Policy",
                          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
                          "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
-                         "form-action 'none'")
+                         "form-action 'none'; media-src 'self' blob:")
         if path.startswith("/api/"):
             h.setdefault("Cache-Control", "no-store")
         return response
