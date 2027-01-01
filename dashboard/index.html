@@ -94,6 +94,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
   <div class="spacer"></div>
   <span class="sub" id="updated">connecting…</span>
   <input id="admin-token" type="password" placeholder="Admin token" style="width:170px" title="Needed to run agents, decide on requests and acknowledge alerts">
+  <a href="/">Public dashboard</a> <button id="logout">Sign out</button>
   <button class="primary" id="run-agents">Run AI agents</button>
 </header>
 
@@ -222,14 +223,14 @@ let readAuth = false;   // send the token with reads only if the server requires
 async function get(path) {
   const r = await fetch(API + path, readAuth ? {headers: {"X-Admin-Token": tokenInput.value}} : {});
   if (r.status === 401 && !readAuth && tokenInput.value) { readAuth = true; return get(path); }
-  if (r.status === 401) { needToken = true; throw new Error("enter a valid admin token"); }
+  if (r.status === 401) { needToken = true; throw new Error("open your private sign-in shortcut or enter an admin token"); }
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
   return r.json();
 }
 async function post(path, data) {
   if (insecurePublic) throw new Error("Open the secure HTTPS address first.");
   const r = await fetch(API + path, {method: "POST",
-    headers: {"X-Admin-Token": tokenInput.value, ...(data ? {"Content-Type": "application/json"} : {})},
+    headers: {"X-AIOps-Session": "1", ...(tokenInput.value ? {"X-Admin-Token": tokenInput.value} : {}), ...(data ? {"Content-Type": "application/json"} : {})},
     body: data && JSON.stringify(data)});
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : body.reason || `HTTP ${r.status}`);
@@ -533,10 +534,23 @@ async function refresh() {
     document.getElementById("updated").textContent = needToken ? "Locked: " + e.message : "Backend unreachable: " + e.message;
   }
 }
-(async function loop() {  // wait for each refresh, so a slow backend is not flooded with overlapping requests
-  await refresh();
-  setTimeout(loop, 5000);
-})();
+document.getElementById("logout").onclick = async () => {
+  try { await post("/api/session/logout"); location.assign("/"); }
+  catch (e) { alert("Sign-out failed: " + e.message); }
+};
+async function start() {
+  const code = new URLSearchParams(location.hash.slice(1)).get("login");
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  if (code && !insecurePublic) {
+    try { await post("/api/session/exchange", {code}); }
+    catch (e) { alert("Private sign-in failed: " + e.message); }
+  }
+  (async function loop() {
+    await refresh();
+    setTimeout(loop, 5000);
+  })();
+}
+start();
 </script>
 </body>
 </html>
