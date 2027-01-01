@@ -8,6 +8,7 @@ from typing import Literal
 from mcp.server.fastmcp import FastMCP
 
 from .agents import intelligence
+from . import iot_discovery
 from .database import session_scope
 from .workspace import _snapshot
 
@@ -32,6 +33,13 @@ def historical_evidence() -> dict:
 def retrieve_knowledge(query: str, domain: Literal["warehouse", "manufacturing", "data_center"] = "warehouse") -> dict:
     """Retrieve curated safety-aware reference cards, not operating instructions."""
     return {"references": intelligence.retrieve(query[:600], domain)}
+
+
+@mcp.tool()
+def iot_detection_evidence() -> dict:
+    """Aggregate passive discovery, registered-device and gateway coverage; no raw identifiers."""
+    with session_scope() as db:
+        return iot_discovery.summary(db)
 
 
 if __name__ == "__main__":
