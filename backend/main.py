@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import api_guardrails, approvals, config, detection, security, dashboard_session
+from . import api_guardrails, approvals, config, detection, security, dashboard_session, workspace
 from .agents.guardrails import QUARANTINE_RELEASED, clean_text
 from .agents.runner import close_interrupted_runs, resolve_mode, run_agents
 from .database import engine, get_db, session_scope
@@ -95,7 +95,7 @@ async def lifespan(_app: FastAPI):
 
 
 _docs = config.APP_ENV != "production"
-app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.4.0", lifespan=lifespan,
+app = FastAPI(title="AIOps Secure IoT & Electronics Monitoring", version="1.5.0", lifespan=lifespan,
               docs_url="/docs" if _docs else None, redoc_url=None, openapi_url="/openapi.json" if _docs else None)
 app.include_router(dashboard_session.router)
 app.add_middleware(api_guardrails.GuardrailMiddleware)
@@ -123,6 +123,8 @@ def require_read(request: Request, x_admin_token: Optional[str] = Header(default
     if config.APP_ENV == "production" or config.REQUIRE_AUTH_FOR_READS:
         require_admin(request, x_admin_token)
 
+
+app.include_router(workspace.router, dependencies=[Depends(require_admin)])
 
 READ = [Depends(require_read)]
 RowId = Annotated[int, Path(ge=1, le=2**31 - 1)]  # range of the database's integer primary keys
