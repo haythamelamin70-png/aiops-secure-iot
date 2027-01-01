@@ -12,6 +12,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import iot_discovery
 from ..models import AgentRun, LearningDecision, OperatorNote, utcnow
 
 CARDS = (
@@ -27,6 +28,8 @@ CARDS = (
      "text": "Repeated failed authentication or unknown devices require security review. Preserve evidence and request human approval before containment; never disclose keys."},
     {"id": "K06", "domain": "all", "topic": "battery power health connectivity",
      "text": "Review battery, voltage and reporting history together. Arrange inspection if degradation persists. Absence of data is not evidence of a healthy device."},
+    {"id": "K08", "domain": "all", "topic": "iot discovery mdns ssdp gateway unknown advertisements",
+     "text": "Passive local advertisements are unverified service hints. Compare them with authorised inventory. Do not infer an attack, identity, or trust from an advertisement alone."},
     {"id": "K07", "domain": "all", "topic": "feedback uncertain report explainability",
      "text": "Separate observed facts from hypotheses; include evidence, unknowns and human verification. Treat feedback as observations until a person explicitly reviews it."},
 )
@@ -119,8 +122,13 @@ def enrich(db: Session, trace: dict, run_id: int) -> dict:
         query += " security authentication rogue"
     if m["critical_alerts"] or m["trusted_anomalies"]:
         query += " temperature cold room vibration"
+    discovered = iot_discovery.summary(db)
+    plan = adaptive_plan(m, learned["focus"])
+    if discovered["pending_review_1h"]:
+        query += " iot discovery gateway advertisements"
+        plan.append({"task": "Review unverified LAN advertisements against authorised inventory", "owner": "Cybersecurity", "priority": "high"})
     return {"version": 1, "knowledge": retrieve(query), "history": remembered,
-            "supervised_focus": learned, "adaptive_plan": adaptive_plan(m, learned["focus"])}
+            "supervised_focus": learned, "adaptive_plan": plan, "iot_detection": discovered}
 
 
 def evaluate(trace: dict, report: dict) -> dict:
