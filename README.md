@@ -150,7 +150,7 @@ Start the backend (creates `data/aiops_iot.db` and seeds devices on first start)
 python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
-Open the dashboard at http://localhost:8000 and the interactive API docs at http://localhost:8000/docs.
+Open the public demo at http://localhost:8000 and the private operator dashboard at http://localhost:8000/admin (use the configured admin token for local development). Interactive API docs: http://localhost:8000/docs.
 
 In a second terminal, run the simulator locally (about 3.5 minutes with all scenarios):
 
@@ -210,7 +210,7 @@ Default is SQLite (`data/aiops_iot.db`); set `DATABASE_URL` for PostgreSQL or My
   client cannot fake its address to avoid the rate limits.
 * **Release**: after a review, an operator releases a quarantined device (dashboard button or
   `POST /api/v1/devices/{id}/release`). Older evidence stops counting; new evidence quarantines it again.
-* **Dashboard access**: reads are open by default only in development. Production always requires the admin token for data reads. The public health check remains open, and sensitive HTTP API requests are blocked by the production proxy.
+* **Dashboard access**: the public demo exposes only recent trusted readings from the fixed simulator fleet. Private data and controls in production require an admin token or an authenticated HTTPS browser session. The public health check remains open, and sensitive HTTP API requests are blocked by the production proxy. The operator workspace always requires administrator authentication.
 * **Retention**: `DATA_RETENTION_DAYS` deletes old readings, auth events and agent runs (default 0 = keep everything).
 * **Backups off the server**: `powershell -ExecutionPolicy Bypass -File deploy\copy-backup.ps1 -Server ubuntu@<address>` copies and checks
   the newest nightly backup. It contains device credentials, so keep the copies private.
@@ -334,3 +334,8 @@ External model usage is limited by `AGENT_DAILY_CREW_RUN_LIMIT` (default 12 atte
 not a monetary spending guarantee. Configure a provider spending limit separately. Rule-based monitoring continues
 when the budget is exhausted. The existing per-agent time and iteration limits, action budgets, and human quarantine
 approval still apply. See [advanced investigation guide](docs/ADVANCED_WAREHOUSE.md).
+
+
+## Operator workspace (v1.5)
+
+The private dashboard adds a read-only Claude question assistant, input/processing/output tracker, persistent operator communications, report feedback, and safe settings. See [requirements and implementation](docs/OPERATOR_WORKSPACE.md) for the full mapping, limits and deployment checks. For automatic private sign-in on the existing OCI host, use [Open-AIOps-Private.ps1](deploy/Open-AIOps-Private.ps1).
