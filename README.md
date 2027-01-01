@@ -343,3 +343,7 @@ The private dashboard adds a read-only Claude question assistant, input/processi
 ## Intelligence upgrade (v1.6)
 
 See [bounded AGI-inspired capabilities](docs/INTELLIGENCE_V16.md) for RAG, memory, multimodal evidence, MCP, adaptive planning, evaluation and supervised feedback.
+
+## Passive IoT detection (v1.7)
+
+See [IoT detection mechanism and gateway setup](docs/IOT_DETECTION_V17.md). Existing signed telemetry is supplemented with optional authorised LAN multicast observation; discovery never automatically trusts a device.
