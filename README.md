@@ -339,3 +339,7 @@ approval still apply. See [advanced investigation guide](docs/ADVANCED_WAREHOUSE
 ## Operator workspace (v1.5)
 
 The private dashboard adds a read-only Claude question assistant, input/processing/output tracker, persistent operator communications, report feedback, and safe settings. See [requirements and implementation](docs/OPERATOR_WORKSPACE.md) for the full mapping, limits and deployment checks. For automatic private sign-in on the existing OCI host, use [Open-AIOps-Private.ps1](deploy/Open-AIOps-Private.ps1).
+
+## Intelligence upgrade (v1.6)
+
+See [bounded AGI-inspired capabilities](docs/INTELLIGENCE_V16.md) for RAG, memory, multimodal evidence, MCP, adaptive planning, evaluation and supervised feedback.
