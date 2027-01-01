@@ -181,3 +181,29 @@ CREATE TABLE agent_model_attempts (
     PRIMARY KEY (id)
 );
 CREATE INDEX ix_agent_model_attempts_started_at ON agent_model_attempts (started_at);
+
+CREATE TABLE dashboard_credentials (
+    digest VARCHAR(64) NOT NULL,
+    kind VARCHAR(12) NOT NULL,
+    expires_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    PRIMARY KEY (digest)
+);
+CREATE INDEX ix_dashboard_credentials_expires_at ON dashboard_credentials (expires_at);
+
+CREATE TABLE operator_notes (
+    id SERIAL NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    kind VARCHAR(12) NOT NULL,
+    text TEXT NOT NULL,
+    rating VARCHAR(12) NOT NULL,
+    run_id INTEGER,
+    PRIMARY KEY (id)
+);
+CREATE INDEX ix_operator_notes_created_at ON operator_notes (created_at);
+
+CREATE TABLE assistant_attempts (
+    id SERIAL NOT NULL,
+    started_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE INDEX ix_assistant_attempts_started_at ON assistant_attempts (started_at);
