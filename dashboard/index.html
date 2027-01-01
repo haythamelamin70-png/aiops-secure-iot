@@ -95,29 +95,126 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
 .workspace-input {width:100%;min-height:64px;resize:vertical;background:var(--surface-1);color:var(--text-primary);border:1px solid var(--border);border-radius:7px;font:inherit;padding:9px;}
 .workspace-heading {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;}
 @media(max-width:700px){.workspace-flow{grid-template-columns:1fr;}}
+
+/* Operations workspace: preserve application data and controls; improve visual hierarchy. */
+:root {--page:#edf2f7;--surface-1:#fff;--text-primary:#1d2b3c;--text-secondary:#586b81;--grid:#e4eaf1;--axis:#c7d1dd;--border:#d7e0ea;--accent:#1b66bf;--hover:#edf5ff}
+@media(prefers-color-scheme:dark){:root{--page:#0b111b;--surface-1:#121d2b;--text-primary:#eaf1fb;--text-secondary:#a0b2c8;--grid:#243346;--axis:#42566e;--border:#2a3b50;--accent:#71aaff;--hover:#203247}}
+header{padding:14px 24px;gap:12px;position:static}
+header h1{font-size:19px;letter-spacing:-.4px}
+header a{color:var(--accent);text-decoration:none;font-weight:600}
+header .brand-mark{width:40px;height:40px;background:#203b44;color:#5de5c3;display:grid;place-items:center;border-radius:10px;font-size:22px;font-weight:700;flex:none}
+header .header-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header .status-line{max-width:100%;overflow-wrap:anywhere}
+header input,header button{min-height:36px}
+button.primary{background:#246cc5;color:#fff}
+button.primary:hover{background:#195ba8}
+main{padding:0 24px 40px;gap:16px}
+.workspace-nav{position:sticky;top:0;z-index:5;background:var(--page);padding:13px 0;gap:7px;align-items:center}
+.workspace-nav a{background:var(--surface-1);color:var(--text-primary);padding:7px 12px;font-weight:600;font-size:12px}
+.workspace-nav a:hover,.workspace-nav a:focus-visible{border-color:var(--accent);color:var(--accent)}
+section[id]{scroll-margin-top:80px}
+.card{border-radius:12px;padding:18px;box-shadow:0 2px 5px rgba(0,0,0,.025)}
+.card h2{font-size:16px;letter-spacing:-.15px;margin-bottom:5px}
+.kpi .value{font-size:29px;letter-spacing:-.7px}
+.kpi{border-top:3px solid var(--accent)}
+.kpi[data-kind="critical"]{border-top-color:var(--critical)}
+.kpi[data-kind="warning"]{border-top-color:var(--warning)}
+.kpi[data-kind="good"]{border-top-color:var(--good)}
+.kpi .value{overflow-wrap:anywhere}
+.workspace-flow{gap:12px}.flow-stage{background:var(--page);padding:14px;border-radius:10px}
+.flow-stage strong{color:var(--accent)}
+.section-title{margin:4px 0 0;font-size:19px;letter-spacing:-.3px}
+.lock-notice{padding:13px 16px;border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:8px;background:var(--surface-1);color:var(--text-secondary)}
+.lock-notice strong{color:var(--text-primary)}
+.lock-notice[hidden]{display:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:700px){header{padding:12px 14px}header .spacer{display:none}header .header-actions{width:100%}main{padding:0 12px 28px}.card{padding:14px}.workspace-nav{position:static}.workspace-nav a{padding:6px 9px}section[id]{scroll-margin-top:8px}.r-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi .value{font-size:23px}}
 </style>
 </head>
 <body>
 <header>
+  <div class="brand-mark" aria-hidden="true">A</div>
   <div>
     <h1>AIOps Secure IoT &amp; Electronics Monitoring</h1>
     <div class="sub">Warehouse sensor fleet · CrewAI agents · live from <span id="api-base"></span></div>
   </div>
   <div class="spacer"></div>
-  <span class="sub" id="updated">connecting…</span>
+  <div class="header-actions"><span class="sub status-line" id="updated" role="status">Connecting…</span>
   <input id="admin-token" type="password" placeholder="Admin token" style="width:170px" title="Needed to run agents, decide on requests and acknowledge alerts">
   <a href="/">Public dashboard</a> <button id="logout">Sign out</button>
-  <button class="primary" id="run-agents">Run AI agents</button>
+  <button class="primary" id="run-agents">Run AI agents</button></div>
 </header>
 
 <main>
   <nav class="workspace-nav" aria-label="Operator workspace">
-    <a href="#workspace">Visual tracker</a><a href="#iot-discovery">IoT detection</a><a href="#intelligence">Intelligence &amp; memory</a><a href="#assistant">Ask Claude</a>
-    <a href="#communications">Communications</a><a href="#feedback">Feedback</a>
-    <a href="#security-card">Security</a><a href="#workspace-settings">Settings</a>
-    <a href="#telemetry-card">Live sensors</a><a href="#agent-report-card">AI report</a>
+    <a href="#overview">Overview</a><a href="#telemetry-card">Live sensors</a><a href="#approvals-card">Approvals</a>
+    <a href="#security-card">Security</a><a href="#iot-discovery">IoT detection</a><a href="#agent-report-card">AI reports</a>
+    <a href="#workspace">Workflow</a><a href="#assistant">Ask Claude</a><a href="#intelligence">Memory</a>
+    <a href="#communications">Handover</a><a href="#feedback">Feedback</a><a href="#workspace-settings">Settings</a>
   </nav>
+  <h2 class="section-title" id="overview">Operations overview</h2>
+  <div class="lock-notice" id="lock-notice" hidden role="status"><strong>Private workspace locked.</strong> Use your existing private sign-in shortcut or enter the current administrator token over HTTPS. <a href="/">View the public demo</a>.</div>
   <div class="row r-kpi" id="kpis"></div>
+  <section class="card" id="approvals-card">
+    <h2>Waiting for your decision <span id="approvals-count"></span></h2>
+    <p class="hint">An agent asks, a person decides. Nothing happens to the device until you approve. Unanswered requests expire without effect. <span class="err" id="approvals-err"></span></p>
+    <div class="controls" id="approvals-note-row"><input id="approvals-note" maxlength="500" placeholder="Note for your decision (optional)" aria-label="Note for your decision" style="flex:1;max-width:420px"></div>
+    <div class="scroll"><table id="approvals-table"></table></div>
+    <details><summary>Earlier decisions</summary><div class="scroll"><table id="approvals-history"></table></div></details>
+  </section>
+
+  <div class="row r-2">
+    <section class="card" id="telemetry-card">
+      <h2>Live telemetry</h2>
+      <p class="hint">Per zone (≤4 devices per chart). Hollow red rings mark readings the AIOps engine flagged as anomalous.</p>
+      <div class="controls">
+        <select id="zone-sel"></select>
+        <select id="metric-sel">
+          <option value="temperature_c">Temperature (°C)</option>
+          <option value="humidity_pct">Humidity (%RH)</option>
+          <option value="battery_pct">Battery (%)</option>
+          <option value="vibration_mm_s">Vibration (mm/s RMS)</option>
+          <option value="supply_voltage_v">Supply voltage (V)</option>
+          <option value="current_a">Current (A)</option>
+          <option value="internal_temp_c">Board temperature (°C)</option>
+          <option value="rssi_dbm">Signal RSSI (dBm)</option>
+        </select>
+        <select id="window-sel">
+          <option value="15">Last 15 min</option><option value="30" selected>Last 30 min</option>
+          <option value="60">Last 60 min</option><option value="240">Last 4 h</option>
+        </select>
+      </div>
+      <div class="chart-wrap" id="line-wrap"><svg id="line-chart" width="100%" height="300"></svg><div class="tooltip" id="line-tt"></div></div>
+      <div class="legend" id="line-legend"></div>
+    </section>
+    <section class="card">
+      <h2>Device health score</h2>
+      <p class="hint">0–100, from battery, anomaly rate, open alerts, auth failures and connectivity.</p>
+      <div id="health-list"></div>
+    </section>
+  </div>
+
+  <div class="row r-2e">
+    <section class="card" id="agent-report-card">
+      <h2>AI agent incident report</h2>
+      <p class="hint" id="agent-mode"></p>
+      <div id="agent-report" class="report"><span class="muted">No agent run yet.</span></div>
+    </section>
+    <section class="card">
+      <h2>Open alerts by category</h2>
+      <p class="hint">Count of open alerts (all severities).</p>
+      <div class="chart-wrap" id="cat-wrap"><svg id="cat-chart" width="100%" height="230"></svg><div class="tooltip" id="cat-tt"></div></div>
+    </section>
+  </div>
+
+  <section class="card" id="security-card">
+    <h2>Security alerts</h2>
+    <p class="hint">Open cybersecurity and firmware alerts: rogue devices, credential attacks, replay / tampered payloads, physical tamper, quarantines, unapproved firmware.</p>
+    <div class="row r-kpi" id="sec-kpis" style="margin-bottom:10px"></div>
+    <div class="scroll"><table id="security-table"></table></div>
+  </section>
+
+  <h2 class="section-title">AI operator workspace</h2>
   <section class="card" id="workspace">
     <div class="workspace-heading"><h2>End-to-end visual tracker</h2><button id="workspace-reload">Refresh workspace</button></div>
     <p class="hint">Requirements → Design → Implementation. Live database facts; individual agent progress is not tracked during a run.</p>
@@ -201,65 +298,6 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--page); padding: 
       <ul class="workspace-list" id="workspace-config"></ul>
     </section>
   </div>
-
-  <section class="card" id="approvals-card">
-    <h2>Waiting for your decision <span id="approvals-count"></span></h2>
-    <p class="hint">An agent asks, a person decides. Nothing happens to the device until you approve. Unanswered requests expire without effect. <span class="err" id="approvals-err"></span></p>
-    <div class="controls" id="approvals-note-row"><input id="approvals-note" maxlength="500" placeholder="Note for your decision (optional)" aria-label="Note for your decision" style="flex:1;max-width:420px"></div>
-    <div class="scroll"><table id="approvals-table"></table></div>
-    <details><summary>Earlier decisions</summary><div class="scroll"><table id="approvals-history"></table></div></details>
-  </section>
-
-  <div class="row r-2">
-    <section class="card" id="telemetry-card">
-      <h2>Live telemetry</h2>
-      <p class="hint">Per zone (≤4 devices per chart). Hollow red rings mark readings the AIOps engine flagged as anomalous.</p>
-      <div class="controls">
-        <select id="zone-sel"></select>
-        <select id="metric-sel">
-          <option value="temperature_c">Temperature (°C)</option>
-          <option value="humidity_pct">Humidity (%RH)</option>
-          <option value="battery_pct">Battery (%)</option>
-          <option value="vibration_mm_s">Vibration (mm/s RMS)</option>
-          <option value="supply_voltage_v">Supply voltage (V)</option>
-          <option value="current_a">Current (A)</option>
-          <option value="internal_temp_c">Board temperature (°C)</option>
-          <option value="rssi_dbm">Signal RSSI (dBm)</option>
-        </select>
-        <select id="window-sel">
-          <option value="15">Last 15 min</option><option value="30" selected>Last 30 min</option>
-          <option value="60">Last 60 min</option><option value="240">Last 4 h</option>
-        </select>
-      </div>
-      <div class="chart-wrap" id="line-wrap"><svg id="line-chart" width="100%" height="300"></svg><div class="tooltip" id="line-tt"></div></div>
-      <div class="legend" id="line-legend"></div>
-    </section>
-    <section class="card">
-      <h2>Device health score</h2>
-      <p class="hint">0–100, from battery, anomaly rate, open alerts, auth failures and connectivity.</p>
-      <div id="health-list"></div>
-    </section>
-  </div>
-
-  <div class="row r-2e">
-    <section class="card" id="agent-report-card">
-      <h2>AI agent incident report</h2>
-      <p class="hint" id="agent-mode"></p>
-      <div id="agent-report" class="report"><span class="muted">No agent run yet.</span></div>
-    </section>
-    <section class="card">
-      <h2>Open alerts by category</h2>
-      <p class="hint">Count of open alerts (all severities).</p>
-      <div class="chart-wrap" id="cat-wrap"><svg id="cat-chart" width="100%" height="230"></svg><div class="tooltip" id="cat-tt"></div></div>
-    </section>
-  </div>
-
-  <section class="card" id="security-card">
-    <h2>Security alerts</h2>
-    <p class="hint">Open cybersecurity and firmware alerts: rogue devices, credential attacks, replay / tampered payloads, physical tamper, quarantines, unapproved firmware.</p>
-    <div class="row r-kpi" id="sec-kpis" style="margin-bottom:10px"></div>
-    <div class="scroll"><table id="security-table"></table></div>
-  </section>
 
   <section class="card">
     <h2>All alerts</h2>
@@ -365,8 +403,8 @@ function renderKpis(s) {
     ["Last agent run", s.last_agent_run ? (s.last_agent_run.risk_level || s.last_agent_run.status).toUpperCase() : "—",
       s.last_agent_run ? `${ago(s.last_agent_run.finished_at || s.last_agent_run.started_at)} · ${s.last_agent_run.mode}` : "not run yet"],
   ];
-  document.getElementById("kpis").innerHTML = tiles.map(([l, v, f]) =>
-    `<div class="card kpi"><div class="label">${l}</div><div class="value">${esc(v)}</div><div class="foot">${esc(f)}</div></div>`).join("");
+  document.getElementById("kpis").innerHTML = tiles.map(([l, v, f], i) =>
+    `<div class="card kpi" data-kind="${i===2&&crit>0?"critical":i===2&&warn>0?"warning":i===0&&s.avg_health>=80?"good":"neutral"}"><div class="label">${l}</div><div class="value">${esc(v)}</div><div class="foot">${esc(f)}</div></div>`).join("");
   document.getElementById("agent-mode").textContent = `Mode: ${s.agent_mode} — ${s.agent_mode_reason}`;
 }
 
@@ -631,8 +669,10 @@ async function refresh() {
     renderKpis(s); renderHealth(); renderDevices(); renderCategories(s.open_alerts_by_category);
     await Promise.all([renderLine(), renderAlerts(), renderSecurity(), renderAuth(), renderFirmware(), renderRecs(), renderApprovals(), renderAgentReport()]);
     document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+    document.getElementById("lock-notice").hidden = true;
   } catch (e) {
     document.getElementById("updated").textContent = needToken ? "Locked: " + e.message : "Backend unreachable: " + e.message;
+    document.getElementById("lock-notice").hidden = !needToken;
   }
 }
 document.getElementById("logout").onclick = async () => {
@@ -800,7 +840,7 @@ ws("communication-save").onclick=()=>saveWorkspaceNote("message");
 
 async function start() {
   const code = new URLSearchParams(location.hash.slice(1)).get("login");
-  if (location.hash) history.replaceState(null, "", location.pathname);
+  if (code) history.replaceState(null, "", location.pathname);
   if (code && !insecurePublic) {
     try { await post("/api/session/exchange", {code}); }
     catch (e) { alert("Private sign-in failed: " + e.message); }
