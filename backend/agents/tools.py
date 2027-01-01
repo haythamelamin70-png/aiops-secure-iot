@@ -6,7 +6,7 @@ import json
 
 from sqlalchemy import select
 
-from .. import approvals, config, detection
+from .. import approvals, detection
 from ..database import session_scope
 from ..models import Device
 from . import guardrails as G
@@ -99,9 +99,8 @@ def create_maintenance_recommendation(device_id: str, priority: str, action: str
 
 
 def quarantine_device(device_id: str, reason: str, source: str = "crewai-agent") -> str:
-    """Asks a person to quarantine a device (its data is then treated as untrusted). With
-    AGENT_QUARANTINE_NEEDS_APPROVAL=false it happens at once. Credential revocation is deliberately
-    NOT exposed to agents: it stays a human decision."""
+    """Submit an evidence-backed quarantine request. Only a human decision can apply it.
+    There is no automatic execution path, even if a legacy environment flag is false."""
     device_id, reason = G.clean_text(device_id, 64), G.clean_text(reason, 1000)
     evidence = G.quarantine_evidence(device_id)
     if evidence is None:
@@ -109,17 +108,14 @@ def quarantine_device(device_id: str, reason: str, source: str = "crewai-agent")
                                        "(needs signature/replay/impersonation failures or a critical tamper/firmware alert)")
     with session_scope() as db:
         d = db.scalar(select(Device).where(Device.device_id == device_id))
+        if d is None:
+            return G.reject("quarantines", f"unknown device {device_id!r}")
         if d.status == "quarantined":
             return f"{device_id} is already quarantined."
-        if config.AGENT_QUARANTINE_NEEDS_APPROVAL and approvals.pending_for(db, device_id):
-            req = approvals.request_quarantine(db, device_id=device_id, reason=reason, evidence=evidence, source=source)
+        approvals.expire_old(db)
+        if req := approvals.pending_for(db, device_id):
             return f"Request #{req.id} already waits for human approval. {device_id} is NOT quarantined yet."
-    if msg := G.consume("quarantines", f"{device_id}: {evidence}"):
-        return msg
-    with session_scope() as db:
-        if config.AGENT_QUARANTINE_NEEDS_APPROVAL:
-            req = approvals.request_quarantine(db, device_id=device_id, reason=reason, evidence=evidence, source=source)
-            return f"Request #{req.id} sent for human approval. {device_id} is NOT quarantined yet."
-        d = db.scalar(select(Device).where(Device.device_id == device_id))
-        approvals.apply_quarantine(db, d, reason=reason, evidence=evidence, source=source)
-        return f"{d.device_id} quarantined."
+        if msg := G.consume("quarantines", f"{device_id}: {evidence}"):
+            return msg
+        req = approvals.request_quarantine(db, device_id=device_id, reason=reason, evidence=evidence, source=source)
+        return f"Request #{req.id} sent for human approval. {device_id} is NOT quarantined yet."

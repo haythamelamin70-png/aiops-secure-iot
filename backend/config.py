@@ -65,7 +65,7 @@ AGENT_DAILY_CREW_RUN_LIMIT = max(0, min(100, _int("AGENT_DAILY_CREW_RUN_LIMIT", 
 AGENT_MAX_ALERTS = _int("AGENT_MAX_ALERTS", 15)
 AGENT_MAX_RECOMMENDATIONS = _int("AGENT_MAX_RECOMMENDATIONS", 20)
 AGENT_MAX_QUARANTINES = _int("AGENT_MAX_QUARANTINES", 3)
-# Human in the loop: an agent's quarantine waits until a person approves it on the dashboard.
+# Legacy setting retained for misconfiguration diagnostics only. Agent quarantine always requires approval.
 AGENT_QUARANTINE_NEEDS_APPROVAL = _on_unless_false("AGENT_QUARANTINE_NEEDS_APPROVAL")
 APPROVAL_EXPIRE_HOURS = _int("APPROVAL_EXPIRE_HOURS", 24)   # unanswered requests lapse without effect (0 = never)
 AGENT_MAX_SECONDS = _int("AGENT_MAX_SECONDS", 300)          # per agent
