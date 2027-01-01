@@ -1,31 +1,78 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AIOps Secure IoT — Public dashboard</title>
 <style>
-:root{color-scheme:dark;font:16px system-ui;background:#111820;color:#f3f6fa}body{max-width:1100px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}h1{font-size:1.5rem;margin:0}p{color:#acbdd0}a{color:#a5d7ff}section{background:#1b2632;border:1px solid #33475a;border-radius:12px;padding:18px;margin-top:20px}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:10px;border-bottom:1px solid #33475a}th{color:#b4c9dc;font-weight:600}td{font-variant-numeric:tabular-nums}.scroll{overflow:auto}.ok{color:#85dfad}.muted{color:#a9b6c5}.status{font-size:1.2rem;font-weight:600}
-</style></head>
+:root{color-scheme:dark;--bg:#0b111b;--panel:#121d2b;--raised:#172638;--line:#2a3b50;--text:#eaf1fb;--muted:#a0b2c8;--teal:#5de5c3;--blue:#71aaff;--amber:#f3bd70;--green:#7de2ae;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}a{color:var(--blue)}button,select{font:inherit}button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
+header{border-bottom:1px solid var(--line);background:var(--panel)}.header-inner{max-width:1320px;padding:18px 28px;margin:auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap}.mark{width:42px;height:42px;display:grid;place-items:center;background:#203b44;border:1px solid #32635f;border-radius:10px;color:var(--teal);font-size:22px;font-weight:750}.brand{flex:1;min-width:180px}.brand strong{font-size:17px;letter-spacing:-.3px}.brand span{display:block;color:var(--muted);font-size:12px}.admin{display:inline-flex;align-items:center;gap:8px;text-decoration:none;background:#24364b;border:1px solid #3d536d;color:var(--text);border-radius:8px;padding:10px 15px;font-weight:600}
+main{max-width:1320px;margin:auto;padding:30px 28px 40px;display:grid;gap:20px}.intro{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}.eyebrow{letter-spacing:.1em;text-transform:uppercase;color:var(--teal);font-size:11px;font-weight:750}h1{font-size:clamp(25px,4vw,36px);line-height:1.15;letter-spacing:-.035em;margin:7px 0}h2{font-size:17px;margin:0}p{margin:0;color:var(--muted)}.connection{font-size:13px;color:var(--muted);text-align:right}.connection strong{display:block;color:var(--text);font-weight:600}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.panel{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}.metric-label{font-size:13px;color:var(--muted)}.metric-value{font-size:34px;line-height:1.2;font-weight:720;letter-spacing:-.04em;font-variant-numeric:tabular-nums;margin:7px 0}.metric-value.online{color:var(--teal)}.metric-value.missing{color:var(--amber)}.metric-note{font-size:12px;color:var(--muted)}.coverage{display:flex;gap:4px;margin-top:12px;min-height:8px}.coverage span{flex:1;min-height:8px;border-radius:2px;background:var(--line)}.coverage span.live{background:var(--teal)}.coverage span.missing{background:var(--amber)}.content-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.6fr);gap:16px}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.panel-head p{font-size:12px;margin-top:2px}.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.controls label{font-size:12px;color:var(--muted)}select,button{background:var(--raised);border:1px solid var(--line);color:var(--text);padding:8px 10px;border-radius:7px}button{cursor:pointer}button:disabled{opacity:.6;cursor:wait}.plot{display:grid;gap:10px}.plot-row{display:grid;grid-template-columns:92px minmax(20px,1fr) 65px;align-items:center;gap:8px;font-size:12px}.plot-label{white-space:nowrap;color:var(--muted)}.track{height:10px;border-radius:3px;background:var(--line);position:relative}.bar{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--blue)}.plot-value{text-align:right;font-variant-numeric:tabular-nums}.axis{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-left:100px;margin-right:73px;padding:8px 0}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}th,td{padding:11px 9px;border-bottom:1px solid var(--line);text-align:left}th{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.02em}td{font-variant-numeric:tabular-nums}td:not(:first-child):not(:nth-child(2)),th.num{text-align:right}td.state{font-size:12px}.dot{display:inline-block;height:7px;width:7px;vertical-align:1px;border-radius:50%;background:currentColor;margin-right:5px}.online{color:var(--green)}.missing{color:var(--amber)}.notice{font-size:12px;color:var(--muted);padding-top:10px}.error{color:var(--amber)}footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:16px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+@media(max-width:950px){.content-grid{grid-template-columns:1fr}}@media(max-width:600px){main{padding:22px 14px}.header-inner{padding:14px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics .panel:last-child{grid-column:1/-1}.panel{padding:14px}.connection{text-align:left}.metric-value{font-size:28px}.plot-row{grid-template-columns:83px minmax(20px,1fr) 56px}.axis{margin-left:91px;margin-right:64px}}
+</style>
+</head>
 <body>
-<header><h1>AIOps Secure IoT — Public dashboard</h1><a href="/admin">Private administrator dashboard →</a></header>
-<p>Live simulated warehouse readings. Read-only demonstration; security details, reports and AI controls are private.</p>
-<section><div class="status" id="status" role="status">Connecting…</div><p id="updated"></p><div class="scroll"><table><thead><tr><th>Sensor</th><th>Status</th><th>Temperature (°C)</th><th>Humidity (%)</th><th>Voltage (V)</th><th>Vibration (mm/s)</th></tr></thead><tbody id="readings"></tbody></table></div></section>
+<header><div class="header-inner"><div class="mark" aria-hidden="true">A</div><div class="brand"><strong>AIOps Secure IoT</strong><span>Warehouse operations monitoring</span></div><a class="admin" href="/admin">Private administrator dashboard →</a></div></header>
+<main>
+  <div class="intro"><div><div class="eyebrow">Public dashboard · Simulation</div><h1>Warehouse live overview</h1><p>Read-only trusted demo telemetry. Reports, security details and AI controls are private.</p></div><div class="connection" role="status"><strong id="status">Connecting…</strong><span id="updated">Waiting for readings</span></div></div>
+  <div class="metrics" aria-label="Demo sensor reporting metrics">
+    <section class="panel"><div class="metric-label">Reporting sensors</div><div class="metric-value online" id="reporting">—</div><div class="metric-note">Trusted readings within 15 minutes</div><div class="coverage" id="coverage" aria-label="Reporting coverage"></div></section>
+    <section class="panel"><div class="metric-label">No recent readings</div><div class="metric-value missing" id="missing">—</div><div class="metric-note">Not a diagnosis of device failure</div></section>
+    <section class="panel"><div class="metric-label">Demo fleet</div><div class="metric-value" id="total">—</div><div class="metric-note">Anonymised simulated sensors</div></section>
+  </div>
+  <div class="content-grid">
+    <section class="panel"><div class="panel-head"><div><h2>Latest sensor readings</h2><p>Compare one measurement across sensors</p></div><div class="controls"><label for="metric">Metric</label><select id="metric"><option value="temperature_c">Temperature (°C)</option><option value="humidity_pct">Humidity (%)</option><option value="voltage_v">Voltage (V)</option><option value="vibration_mm_s">Vibration (mm/s)</option></select></div></div><div class="plot" id="plot" role="list" aria-label="Latest values"></div><div class="axis" id="axis" aria-hidden="true"></div><p class="notice">Bars share a scale; they do not indicate alarm limits.</p></section>
+    <section class="panel"><div class="panel-head"><div><h2>Sensor inventory</h2><p id="table-note">Waiting for readings</p></div><div class="controls"><label for="filter">Show</label><select id="filter"><option value="all">All sensors</option><option value="reporting">Reporting</option><option value="missing">No recent readings</option></select><button id="refresh" type="button">Refresh</button></div></div><div class="table-wrap"><table><thead><tr><th scope="col">Sensor</th><th scope="col">Status</th><th scope="col" class="num">Temp °C</th><th scope="col" class="num">Humidity %</th><th scope="col" class="num">Voltage V</th><th scope="col" class="num">Vibration mm/s</th></tr></thead><tbody id="readings"></tbody></table></div></section>
+  </div>
+  <footer><span>Auto-refresh every 15 seconds · Latest values only</span><span>Public demonstration · No industrial safety certification</span></footer>
+</main>
 <script>
-const fmt = v => typeof v === "number" && Number.isFinite(v) ? v.toFixed(1) : "—";
-async function refresh(){
-  try {
-    const res=await fetch("/api/public/demo",{cache:"no-store"});
-    if(!res.ok)throw Error("Unavailable");
-    const data=await res.json(), table=document.getElementById("readings");
-    table.replaceChildren();
-    for(const s of data.sensors){
-      const row=table.insertRow();
-      for(const v of [s.sensor,s.reporting?"Reporting":"No recent reading",fmt(s.temperature_c),fmt(s.humidity_pct),fmt(s.voltage_v),fmt(s.vibration_mm_s)])row.insertCell().textContent=v;
-    }
-    document.getElementById("status").textContent=data.sensors.filter(s=>s.reporting).length+" / "+data.sensors.length+" demo sensors reporting";
-    document.getElementById("updated").textContent="Updated "+new Date().toLocaleTimeString();
-  } catch(e){document.getElementById("status").textContent="Readings unavailable";document.getElementById("updated").textContent="Will retry automatically.";}
-  setTimeout(refresh,15000);
+const el=id=>document.getElementById(id);
+const finite=v=>typeof v==="number"&&Number.isFinite(v);
+const fmt=v=>finite(v)?v.toFixed(1):"—";
+const fields=["temperature_c","humidity_pct","voltage_v","vibration_mm_s"];
+const labels={temperature_c:"°C",humidity_pct:"%",voltage_v:"V",vibration_mm_s:"mm/s"};
+let sensors=[],busy=false,timer=null,available=false;
+function render(){
+  const filtered=sensors.filter(s=>el("filter").value==="all"||(el("filter").value==="reporting"?s.reporting:!s.reporting));
+  const table=el("readings");table.replaceChildren();
+  for(const s of filtered){
+    const row=table.insertRow();row.insertCell().textContent=s.sensor;
+    const state=row.insertCell();state.className="state "+(s.reporting?"online":"missing");
+    const dot=document.createElement("span");dot.className="dot";dot.setAttribute("aria-hidden","true");state.append(dot,document.createTextNode(s.reporting?"Reporting":"No recent reading"));
+    for(const f of fields)row.insertCell().textContent=fmt(s.reporting?s[f]:null);
+  }
+  if(!filtered.length){const cell=table.insertRow().insertCell();cell.colSpan=6;cell.textContent=available?"No sensors match this filter.":"Readings unavailable.";}
+  el("table-note").textContent=available?filtered.length+" of "+sensors.length+" sensors":"Waiting for a successful refresh";
+  const f=el("metric").value, values=sensors.filter(s=>s.reporting&&finite(s[f])).map(s=>s[f]);
+  const low=Math.min(0,...values),high=Math.max(0,...values),span=high-low||1;
+  const chart=el("plot");chart.replaceChildren();
+  for(const s of sensors){
+    const row=document.createElement("div");row.className="plot-row";row.setAttribute("role","listitem");
+    const label=document.createElement("span");label.className="plot-label";label.textContent=s.sensor;
+    const track=document.createElement("span");track.className="track";
+    if(s.reporting&&finite(s[f])){const bar=document.createElement("span");bar.className="bar";const zero=(0-low)/span*100,v=(s[f]-low)/span*100;bar.style.left=Math.min(zero,v)+"%";bar.style.width=Math.abs(v-zero)+"%";track.append(bar);}
+    const value=document.createElement("span");value.className="plot-value";value.textContent=fmt(s.reporting?s[f]:null);row.append(label,track,value);chart.append(row);
+  }
+  if(!sensors.length)chart.textContent="No readings available.";
+  el("axis").replaceChildren();
+  if(values.length){for(const v of [low,high]){const tick=document.createElement("span");tick.textContent=fmt(v)+" "+labels[f];el("axis").append(tick);}}
 }
-refresh();
+async function refresh(){
+  if(busy)return;busy=true;clearTimeout(timer);el("refresh").disabled=true;
+  try{
+    const response=await fetch("/api/public/demo",{cache:"no-store"});if(!response.ok)throw Error("Unavailable");
+    const data=await response.json();if(data.simulated!==true||!Array.isArray(data.sensors))throw Error("Unexpected data");
+    sensors=data.sensors;available=true;
+    const reporting=sensors.filter(s=>s.reporting).length;
+    el("reporting").textContent=reporting+"/"+sensors.length;el("missing").textContent=sensors.length-reporting;el("total").textContent=sensors.length;
+    el("coverage").replaceChildren();for(const s of sensors){const mark=document.createElement("span");mark.className=s.reporting?"live":"missing";el("coverage").append(mark);}
+    el("coverage").setAttribute("aria-label",reporting+" of "+sensors.length+" sensors reporting");
+    el("status").textContent="Connected · Live demo";el("status").className="online";el("updated").textContent="Last fetched "+new Date().toLocaleTimeString();
+  }catch(e){
+    available=false;sensors=[];for(const id of ["reporting","missing","total"])el(id).textContent="—";el("coverage").replaceChildren();el("coverage").setAttribute("aria-label","Reporting coverage unavailable");el("status").textContent="Readings unavailable";el("status").className="error";el("updated").textContent="Retrying automatically";
+  }finally{render();busy=false;el("refresh").disabled=false;timer=setTimeout(refresh,15000);}
+}
+el("filter").addEventListener("change",render);el("metric").addEventListener("change",render);el("refresh").addEventListener("click",refresh);refresh();
 </script>
 </body></html>
