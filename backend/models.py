@@ -208,3 +208,19 @@ class DashboardCredential(Base):
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     kind: Mapped[str] = mapped_column(String(12))
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class OperatorNote(Base):
+    __tablename__ = "operator_notes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    text: Mapped[str] = mapped_column(Text)
+    rating: Mapped[str] = mapped_column(String(12), default="")
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class AssistantAttempt(Base):
+    __tablename__ = "assistant_attempts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
