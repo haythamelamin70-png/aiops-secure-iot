@@ -207,3 +207,12 @@ CREATE TABLE assistant_attempts (
     PRIMARY KEY (id)
 );
 CREATE INDEX ix_assistant_attempts_started_at ON assistant_attempts (started_at);
+
+CREATE TABLE learning_decisions (
+    id SERIAL NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    feedback_id INTEGER NOT NULL UNIQUE,
+    focus VARCHAR(24) NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE INDEX ix_learning_decisions_created_at ON learning_decisions (created_at);
