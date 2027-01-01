@@ -216,3 +216,20 @@ CREATE TABLE learning_decisions (
     PRIMARY KEY (id)
 );
 CREATE INDEX ix_learning_decisions_created_at ON learning_decisions (created_at);
+
+CREATE TABLE iot_observations (
+    id SERIAL NOT NULL,
+    gateway_id VARCHAR(64) NOT NULL REFERENCES devices(device_id) ON DELETE CASCADE,
+    fingerprint VARCHAR(64) NOT NULL,
+    protocol VARCHAR(12) NOT NULL,
+    service_hint VARCHAR(24) NOT NULL,
+    first_seen TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    last_seen TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    sightings INTEGER NOT NULL,
+    review_status VARCHAR(12) NOT NULL,
+    reviewed_at TIMESTAMP WITHOUT TIME ZONE,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_iot_observation UNIQUE (gateway_id, fingerprint, protocol)
+);
+CREATE INDEX ix_iot_observations_gateway_id ON iot_observations (gateway_id);
+CREATE INDEX ix_iot_observations_last_seen ON iot_observations (last_seen);
